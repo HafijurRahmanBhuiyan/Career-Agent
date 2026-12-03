@@ -1,15 +1,18 @@
 # Career Agent architecture
 
-## Current state (Phase 1)
+## Current state (Phase 2)
 
-The repository contains a finished React + Vite frontend at the root and a new NestJS 12 + Fastify 5 backend in `backend/`. The backend is a production-quality skeleton:
+The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
 - REST API under `/api/v1` with URI versioning.
 - Validated environment configuration (zod) and a typed config service.
 - One JSON error envelope for every failure path.
 - Request IDs, structured logging with redaction, Helmet, strict CORS and per-IP rate limiting.
-- Liveness and readiness probes, plus OpenAPI docs in development.
-- No database, sessions, queue or AI code yet.
+- Liveness probe plus a readiness probe that checks PostgreSQL and Redis in parallel.
+- Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
+- Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
+- Real database integration tests and OpenAPI docs in development.
+- No authentication, sessions, queues, Redis-backed rate limiting or AI code yet.
 
 ## Target architecture
 
@@ -27,12 +30,14 @@ One NestJS application with one module per domain: health, profile, CV, jobs, in
 
 Google sign-in will be verified on the server (signature, `aud`, `iss`, `exp`, `email_verified`). The server will create its own session and set an `HttpOnly`, `Secure`, `SameSite` cookie. Every API request will be authorised from that session. Browser storage will never be trusted for identity.
 
-### Data and background work (later phases)
+### Data and background work
 
-- PostgreSQL with Prisma for durable relational data.
-- Redis for session storage, rate-limit counters and BullMQ queues.
-- BullMQ workers for long-running jobs such as CV generation, GitHub analysis and email sync.
-- Secrets and OAuth tokens encrypted at rest, only on the server.
+- PostgreSQL with Prisma is now the durable relational store. The first `User` model uses UUIDv7 ids, snake_case columns, enums and millisecond `timestamptz` values.
+- Redis is now a connected dependency used by the readiness probe. Session storage, shared rate-limit counters and BullMQ queues remain later-phase work.
+- BullMQ workers for long-running jobs such as CV generation, GitHub analysis and email sync come later.
+- Secrets and OAuth tokens will be encrypted at rest, only on the server.
+
+See `docs/database.md` for versions, migration conventions and local service commands.
 
 ### AI provider routing (later phase)
 
@@ -44,9 +49,9 @@ GitHub, LinkedIn and Gmail integrations use OAuth. Tokens are stored server-side
 
 ## Scaling stages
 
-The initial setup is a single API process with in-memory rate limiting. It is designed for local development and small deployments, not for massive concurrency.
+The initial setup is a single API process with in-memory rate limiting and local PostgreSQL/Redis. It is designed for local development and small deployments, not for massive concurrency.
 
-1. **Single process** — current setup; one API replica, local PostgreSQL and Redis when added.
+1. **Single process** — current setup; one API replica with local PostgreSQL and Redis.
 2. **Horizontal API replicas** — stateless API processes behind a load balancer, shared PostgreSQL and Redis, external session storage, rate limiting moved to Redis.
 3. **Read/write separation and caching** — read replicas, targeted caches, queue workers scaled independently from the API.
 4. **Multi-region and heavy load testing** — observability, capacity planning, load and failure testing before any large-scale claim.

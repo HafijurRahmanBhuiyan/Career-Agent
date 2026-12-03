@@ -5,4 +5,5 @@ dist
 backend/dist
 backend/coverage
 backend/.env
+backend/src/generated
 backend/*.tsbuildinfo

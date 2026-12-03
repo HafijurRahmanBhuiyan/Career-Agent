@@ -1,22 +1,27 @@
 # Career Agent backend
 
-NestJS 12 + Fastify 5 API for Career Agent. This is the Phase 1 skeleton: configuration, versioned REST routing, errors, request IDs, logging, security middleware, health probes and OpenAPI docs. Authentication, database, queues and AI features arrive in later phases.
+NestJS 12 + Fastify 5 API for Career Agent. Phase 2 adds local PostgreSQL/Redis infrastructure, Prisma, real readiness checks and integration tests on top of the Phase 1 skeleton. Authentication, sessions, queues, Redis-backed rate limiting and AI features are still out of scope.
 
 ## Prerequisites
 
 - Node.js **24.9 or newer** (NestJS 12 packages are ESM-only; Jest loads them through `require(esm)`).
 - npm 11 or newer.
+- Docker with Compose v2 for the local PostgreSQL and Redis services.
 
 ## Setup
 
 ```bash
 cd backend
+cp .env.example .env      # replace placeholder passwords for your own local use
 npm ci
-cp .env.example .env
+npm run infra:up
+npm run db:migrate:dev
 npm run start:dev
 ```
 
-The API listens on `http://127.0.0.1:3000` by default. Check it with:
+Compose is always invoked with `--env-file .env` from `backend/`; it never reads the repository-root `.env`. PostgreSQL and Redis bind to `127.0.0.1` only.
+
+Check the API with:
 
 ```bash
 curl -i http://127.0.0.1:3000/api/v1/health/live
@@ -25,22 +30,36 @@ curl -i http://127.0.0.1:3000/api/v1/health/ready
 
 In development, Swagger UI is available at `http://127.0.0.1:3000/api/docs` and the JSON document at `http://127.0.0.1:3000/api/docs-json`.
 
+`infra/postgres/init/01-create-test-database.sql` creates `career_agent_test` only when the PostgreSQL volume is first created. Use `npm run infra:reset` to recreate local volumes; this deletes all local data in them.
+
 ## Scripts
 
 | Script | Purpose |
 | --- | --- |
 | `npm run start:dev` | Start with the Nest CLI in watch mode |
 | `npm run start:prod` | Run the compiled app (`node dist/main.js`) |
-| `npm run build` | Compile to `dist/` |
+| `npm run build` | Generate the Prisma client and compile to `dist/` |
 | `npm run lint` | ESLint with type-aware TypeScript rules |
 | `npm run format` | Format `src/` and `test/` with Prettier |
+| `npm run format:check` | Check formatting without writing |
 | `npm run typecheck` | TypeScript check without emitting |
 | `npm test` | Unit tests (Jest + ts-jest) |
-| `npm run test:e2e` | End-to-end tests using Fastify `app.inject()` |
+| `npm run test:e2e` | E2E/integration tests using the real test database |
+| `npm run db:generate` | Generate Prisma Client into `src/generated/prisma` |
+| `npm run db:migrate:dev` | Create and apply a development migration |
+| `npm run db:migrate:deploy` | Apply committed migrations |
+| `npm run db:migrate:status` | Show migration status |
+| `npm run db:check:drift` | Fail if the applied database differs from the schema |
+| `npm run db:studio` | Open Prisma Studio |
+| `npm run infra:up` | Start and wait for PostgreSQL and Redis |
+| `npm run infra:down` | Stop containers and keep volumes |
+| `npm run infra:logs` | Follow container logs |
+| `npm run infra:ps` | Show container status |
+| `npm run infra:reset` | Stop containers and delete both volumes |
 
 ## Environment variables
 
-All values are validated with zod at startup. The process exits with a readable message when validation fails.
+All values are validated with zod at startup. The process exits with a readable message when validation fails. Errors never include a connection URL, password or query parameter.
 
 | Variable | Default | Rules |
 | --- | --- | --- |
@@ -54,6 +73,10 @@ All values are validated with zod at startup. The process exits with a readable 
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Positive integer |
 | `BODY_LIMIT_BYTES` | `1048576` | Positive integer |
 | `ENABLE_DOCS` | `true` in development/test, `false` in production | `true` or `false` |
+| `DATABASE_URL` | required | `postgresql://` or `postgres://` URL |
+| `DATABASE_POOL_MAX` | `10` | Integer, 1–100 |
+| `REDIS_URL` | required | `redis://` or `rediss://` URL |
+| `TEST_DATABASE_URL` | required for tests | Must point to a database ending in `_test` |
 
 Only `backend/.env.example` belongs in Git. Never commit `backend/.env` or real secrets. The frontend does not read backend environment variables.
 
@@ -62,11 +85,13 @@ Only `backend/.env.example` belongs in Git. Never commit `backend/.env` or real 
 | Method | Path | Response |
 | --- | --- | --- |
 | `GET` | `/api/v1/health/live` | `200 { "status": "ok", "uptimeSeconds": <number> }` |
-| `GET` | `/api/v1/health/ready` | `200 { "status": "ok", "checks": {} }` |
+| `GET` | `/api/v1/health/ready` | `200 { "status": "ok", "checks": { "database": "up", "redis": "up" } }` or `503 { "status": "error", "checks": { ... } }` |
 | `GET` | `/api/docs` | Swagger UI when `ENABLE_DOCS=true`, otherwise 404 |
 | `GET` | `/api/docs-json` | OpenAPI JSON when `ENABLE_DOCS=true`, otherwise 404 |
 
-Every error uses one envelope:
+The readiness response is not an error envelope, contains no dependency internals and preserves `X-Request-Id`. Checks run in parallel with a two-second timeout each. `/live` never touches PostgreSQL or Redis. Health routes are exempt from rate limiting.
+
+Every other error uses one envelope:
 
 ```json
 {
@@ -91,11 +116,16 @@ backend/
     app.setup.ts            shared bootstrap used by main.ts and tests
     config/                 zod environment schema, typed config service, config module
     common/                 error envelope/filter, request IDs, logging, DTOs
-    modules/health/         liveness and readiness controller
-  test/                     e2e tests, test module/controller and test helper
+    prisma/                 global Prisma module and service
+    redis/                  global Redis module and service
+    generated/prisma/       generated client (gitignored)
+    modules/health/         liveness and readiness controller/checks
+  prisma/                   schema and committed migrations
+  scripts/                  drift-check helper
+  test/                     e2e/integration tests, test module/controller and helpers
 ```
 
-Architecture notes live at `docs/architecture.md` in the repository root.
+Infrastructure files are `docker-compose.yml` and `infra/postgres/init/` at the repository root. Detailed notes live in `docs/database.md`; architecture notes live in `docs/architecture.md`.
 
 ## Security
 
@@ -106,19 +136,24 @@ Architecture notes live at `docs/architecture.md` in the repository root.
 - Logs are JSON in production and pretty-printed in development. Authorization headers, cookies and `Set-Cookie` are redacted. Request bodies are not logged.
 - Validation rejects unknown fields with `whitelist` and `forbidNonWhitelisted`.
 - 5xx responses never include stack traces, internal messages or file paths.
+- Configuration errors, Prisma logs and Redis error events never include connection URLs, passwords or query parameters.
 
 ## Known limitation: in-memory rate limiting
 
-Rate-limit counters live in process memory for now. They reset on restart and are not shared between multiple API instances. A Redis-backed store is planned for a later phase along with Redis/BullMQ.
+Rate-limit counters live in process memory for now. They reset on restart and are not shared between multiple API instances. Redis is used only as a checked dependency in this phase; shared rate-limit counters and BullMQ queues are planned for a later phase.
 
 ## Tests
 
+Start the infrastructure first; tests use the real `career_agent_test` database and apply committed migrations before the e2e suite.
+
 ```bash
+npm run infra:up
 npm test
 npm run test:e2e
 npm run lint
+npm run format:check
 npm run typecheck
 npm run build
 ```
 
-E2E tests build the real application through `app.setup.ts` and use Fastify's `app.inject()`, so they exercise the same prefix, versioning, middleware and error handling as production.
+E2E tests build the real application through `app.setup.ts` and use Fastify's `app.inject()`, so they exercise the same prefix, versioning, middleware, error handling and dependency wiring as production.

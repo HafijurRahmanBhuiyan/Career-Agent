@@ -1,4 +1,5 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { RedisService } from '../src/redis/redis.service';
 import { createTestApp } from './test-utils';
 
 interface ErrorEnvelope {
@@ -48,12 +49,27 @@ describe('Core application (e2e)', () => {
       expect(body.uptimeSeconds).toBeGreaterThanOrEqual(0);
     });
 
-    it('GET /api/v1/health/ready returns 200 with empty checks', async () => {
+    it('GET /api/v1/health/ready returns 200 with real dependency checks', async () => {
       const response = await app.inject({ method: 'GET', url: '/api/v1/health/ready' });
       const body = parseJson<ReadyHealthBody>(response.body);
 
       expect(response.statusCode).toBe(200);
-      expect(body).toEqual({ status: 'ok', checks: {} });
+      expect(body).toEqual({ status: 'ok', checks: { database: 'up', redis: 'up' } });
+    });
+
+    it('keeps the request id and returns no dependency internals on readiness', async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/v1/health/ready',
+        headers: { 'x-request-id': 'ready-check-123' },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['x-request-id']).toBe('ready-check-123');
+      expect(response.body).not.toContain('postgresql://');
+      expect(response.body).not.toContain('redis://');
+      expect(response.body).not.toContain('password');
+      expect(response.body).not.toContain('stack');
     });
   });
 
@@ -301,9 +317,9 @@ describe('Rate limiting (e2e)', () => {
     expect(second.headers['x-request-id']).toBe(body.error.requestId);
   });
 
-  it('never limits the health endpoints', async () => {
+  it.each(['/api/v1/health/live', '/api/v1/health/ready'])('never limits %s', async (url) => {
     for (let index = 0; index < 3; index += 1) {
-      const response = await app.inject({ method: 'GET', url: '/api/v1/health/live' });
+      const response = await app.inject({ method: 'GET', url });
 
       expect(response.statusCode).toBe(200);
     }
@@ -335,5 +351,37 @@ describe('Body limit (e2e)', () => {
     expect(body.error.message).toBe('Payload too large');
     expect(body.error.requestId).toMatch(UUID_PATTERN);
     expect(response.headers['x-request-id']).toBe(body.error.requestId);
+  });
+});
+
+describe('Readiness dependency failure (e2e)', () => {
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    ({ app } = await createTestApp({ RATE_LIMIT_MAX: '1000' }));
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('returns a 503 dependency report when Redis is unavailable', async () => {
+    const redis = app.get(RedisService);
+    redis.client.disconnect();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/health/ready',
+      headers: { 'x-request-id': 'redis-down-123' },
+    });
+    const body = parseJson<ReadyHealthBody>(response.body);
+
+    expect(response.statusCode).toBe(503);
+    expect(body).toEqual({ status: 'error', checks: { database: 'up', redis: 'down' } });
+    expect(response.headers['x-request-id']).toBe('redis-down-123');
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(parseJson<Record<string, unknown>>(response.body).error).toBeUndefined();
+    expect(response.body).not.toContain('"code"');
+    expect(response.body).not.toContain('redis://');
   });
 });

@@ -4,6 +4,9 @@ module.exports = {
   testEnvironment: 'node',
   testRegex: 'src/.*\\.spec\\.ts$',
   moduleFileExtensions: ['ts', 'js', 'json'],
+  moduleNameMapper: {
+    '^(\\.{1,2}/.*)\\.js$': '$1',
+  },
   transform: {
     '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json' }],
   },

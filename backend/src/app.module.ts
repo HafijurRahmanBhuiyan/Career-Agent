@@ -4,6 +4,8 @@ import { AppConfigModule } from './config/config.module';
 import { AppConfigService } from './config/app-config.service';
 import { createPinoHttpOptions } from './common/logging';
 import { HealthModule } from './modules/health/health.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
 
 @Module({
   imports: [
@@ -15,6 +17,8 @@ import { HealthModule } from './modules/health/health.module';
         pinoHttp: createPinoHttpOptions(config.config),
       }),
     }),
+    PrismaModule,
+    RedisModule,
     HealthModule,
   ],
 })

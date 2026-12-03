@@ -5,7 +5,7 @@ import { loadConfig } from '../config/config.schema';
 import { createPinoHttpOptions, REDACTED_LOG_PATHS } from './logging';
 
 describe('createPinoHttpOptions', () => {
-  const config = loadConfig({ NODE_ENV: 'test', LOG_LEVEL: 'info' });
+  const config = loadConfig({ ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'info' });
   const options = createPinoHttpOptions(config);
 
   it('configures redaction for credentials and cookies', () => {

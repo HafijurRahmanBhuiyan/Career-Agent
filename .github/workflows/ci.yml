@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-  pull_request:
+    pull_request:
 
 permissions:
   contents: read
@@ -24,6 +24,33 @@ jobs:
   backend:
     name: Backend
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://career_agent:career_agent@localhost:5432/career_agent?schema=public
+      TEST_DATABASE_URL: postgresql://career_agent:career_agent@localhost:5432/career_agent_test?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: career_agent
+          POSTGRES_PASSWORD: career_agent
+          POSTGRES_DB: career_agent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U career_agent -d career_agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8.12.0
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -33,9 +60,26 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
         working-directory: backend
+      - run: npm run db:generate
+        working-directory: backend
       - run: npm run lint
         working-directory: backend
+      - run: npm run format:check
+        working-directory: backend
       - run: npm run typecheck
+        working-directory: backend
+      - name: Create test database
+        env:
+          PGPASSWORD: career_agent
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U career_agent -d career_agent -c 'CREATE DATABASE career_agent_test;'
+      - run: npm run db:migrate:deploy
+        working-directory: backend
+      - name: Apply migrations to test database
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://career_agent:career_agent@localhost:5432/career_agent_test?schema=public
+        run: npm run db:migrate:deploy
+      - run: npm run db:check:drift
         working-directory: backend
       - run: npm test
         working-directory: backend

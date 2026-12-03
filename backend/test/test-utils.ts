@@ -14,6 +14,7 @@ export async function createTestApp(
   module: Type<unknown> = TestAppModule,
 ): Promise<TestApplication> {
   const config = loadConfig({
+    ...process.env,
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     ...overrides,

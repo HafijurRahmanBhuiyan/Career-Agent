@@ -52,4 +52,16 @@ export class AppConfigService {
   get enableDocs(): boolean {
     return this.values.enableDocs;
   }
+
+  get databaseUrl(): string {
+    return this.values.databaseUrl;
+  }
+
+  get databasePoolMax(): number {
+    return this.values.databasePoolMax;
+  }
+
+  get redisUrl(): string {
+    return this.values.redisUrl;
+  }
 }

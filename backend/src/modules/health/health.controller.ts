@@ -1,21 +1,38 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Res } from '@nestjs/common';
 import { ApiExtraModels, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
+import { ReadinessReport, ReadinessService } from './checks/readiness.service';
 
 export interface LiveHealthResponse {
   status: 'ok';
   uptimeSeconds: number;
 }
 
-export interface ReadyHealthResponse {
-  status: 'ok';
-  checks: Record<string, never>;
-}
+export type ReadyHealthResponse = ReadinessReport;
+
+const READINESS_SCHEMA = {
+  type: 'object',
+  required: ['status', 'checks'],
+  properties: {
+    status: { type: 'string', enum: ['ok', 'error'], example: 'ok' },
+    checks: {
+      type: 'object',
+      required: ['database', 'redis'],
+      properties: {
+        database: { type: 'string', enum: ['up', 'down'], example: 'up' },
+        redis: { type: 'string', enum: ['up', 'down'], example: 'up' },
+      },
+    },
+  },
+};
 
 @ApiTags('health')
 @ApiExtraModels(ErrorResponseDto)
 @Controller('health')
 export class HealthController {
+  constructor(private readonly readiness: ReadinessService) {}
+
   @Get('live')
   @ApiOperation({ summary: 'Liveness probe' })
   @ApiOkResponse({
@@ -40,21 +57,16 @@ export class HealthController {
   @Get('ready')
   @ApiOperation({ summary: 'Readiness probe' })
   @ApiOkResponse({
-    description: 'The application is ready to serve traffic.',
-    schema: {
-      type: 'object',
-      required: ['status', 'checks'],
-      properties: {
-        status: { type: 'string', example: 'ok' },
-        checks: { type: 'object', example: {} },
-      },
-    },
+    description: 'All dependencies are available.',
+    schema: READINESS_SCHEMA,
   })
-  @ApiResponse({ status: 500, type: ErrorResponseDto })
-  ready(): ReadyHealthResponse {
-    return {
-      status: 'ok',
-      checks: {},
-    };
+  @ApiResponse({
+    status: 503,
+    description: 'One or more dependencies are unavailable.',
+    schema: READINESS_SCHEMA,
+  })
+  async ready(@Res() reply: FastifyReply): Promise<void> {
+    const report = await this.readiness.check();
+    await reply.code(report.status === 'ok' ? 200 : 503).send(report);
   }
 }

@@ -1,8 +1,13 @@
 import { ConfigurationError, loadConfig } from './config.schema';
 
+const LOCAL_ENV = {
+  DATABASE_URL: 'postgresql://local_user:local_pass@127.0.0.1:5432/career_agent?schema=public',
+  REDIS_URL: 'redis://:local_pass@127.0.0.1:6379',
+};
+
 describe('loadConfig', () => {
   it('applies defaults for valid input', () => {
-    const config = loadConfig({});
+    const config = loadConfig(LOCAL_ENV);
 
     expect(config).toEqual({
       nodeEnv: 'development',
@@ -15,11 +20,15 @@ describe('loadConfig', () => {
       rateLimitWindowMs: 60_000,
       bodyLimitBytes: 1_048_576,
       enableDocs: true,
+      databaseUrl: LOCAL_ENV.DATABASE_URL,
+      databasePoolMax: 10,
+      redisUrl: LOCAL_ENV.REDIS_URL,
     });
   });
 
   it('parses and coerces explicit values', () => {
     const config = loadConfig({
+      ...LOCAL_ENV,
       NODE_ENV: 'development',
       HOST: '0.0.0.0',
       PORT: '4321',
@@ -30,6 +39,7 @@ describe('loadConfig', () => {
       RATE_LIMIT_WINDOW_MS: '1500',
       BODY_LIMIT_BYTES: '2048',
       ENABLE_DOCS: 'false',
+      DATABASE_POOL_MAX: '25',
     });
 
     expect(config.port).toBe(4321);
@@ -41,34 +51,40 @@ describe('loadConfig', () => {
     expect(config.rateLimitWindowMs).toBe(1500);
     expect(config.bodyLimitBytes).toBe(2048);
     expect(config.enableDocs).toBe(false);
+    expect(config.databasePoolMax).toBe(25);
   });
 
   it('rejects an invalid PORT', () => {
-    expect(() => loadConfig({ PORT: '70000' })).toThrow(ConfigurationError);
-    expect(() => loadConfig({ PORT: '70000' })).toThrow(/PORT/);
-    expect(() => loadConfig({ PORT: 'not-a-number' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(ConfigurationError);
+    expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(/PORT/);
+    expect(() => loadConfig({ ...LOCAL_ENV, PORT: 'not-a-number' })).toThrow(/PORT/);
   });
 
   it('rejects a wildcard WEB_ORIGIN', () => {
-    expect(() => loadConfig({ WEB_ORIGIN: 'https://*.example.com' })).toThrow(
+    expect(() => loadConfig({ ...LOCAL_ENV, WEB_ORIGIN: 'https://*.example.com' })).toThrow(
       /WEB_ORIGIN.*wildcard/,
     );
   });
 
   it('rejects a WEB_ORIGIN with a trailing slash', () => {
-    expect(() => loadConfig({ WEB_ORIGIN: 'http://localhost:5173/' })).toThrow(
+    expect(() => loadConfig({ ...LOCAL_ENV, WEB_ORIGIN: 'http://localhost:5173/' })).toThrow(
       /WEB_ORIGIN.*exact origin/,
     );
   });
 
   it('rejects a non-HTTPS WEB_ORIGIN in production', () => {
     expect(() =>
-      loadConfig({ NODE_ENV: 'production', WEB_ORIGIN: 'http://career.example.com' }),
+      loadConfig({
+        ...LOCAL_ENV,
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'http://career.example.com',
+      }),
     ).toThrow(/WEB_ORIGIN.*https/);
   });
 
   it('disables docs by default in production', () => {
     const config = loadConfig({
+      ...LOCAL_ENV,
       NODE_ENV: 'production',
       WEB_ORIGIN: 'https://career.example.com',
     });
@@ -78,11 +94,48 @@ describe('loadConfig', () => {
 
   it('allows docs to be enabled explicitly in production', () => {
     const config = loadConfig({
+      ...LOCAL_ENV,
       NODE_ENV: 'production',
       WEB_ORIGIN: 'https://career.example.com',
       ENABLE_DOCS: 'true',
     });
 
     expect(config.enableDocs).toBe(true);
+  });
+
+  it('requires DATABASE_URL and REDIS_URL', () => {
+    expect(() => loadConfig({ REDIS_URL: LOCAL_ENV.REDIS_URL })).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ DATABASE_URL: LOCAL_ENV.DATABASE_URL })).toThrow(/REDIS_URL/);
+  });
+
+  it('rejects connection URLs with unexpected protocols', () => {
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, DATABASE_URL: 'mysql://user:pass@127.0.0.1/career_agent' }),
+    ).toThrow(/DATABASE_URL/);
+    expect(() => loadConfig({ ...LOCAL_ENV, REDIS_URL: 'http://127.0.0.1:6379' })).toThrow(
+      /REDIS_URL/,
+    );
+  });
+
+  it('does not include connection URLs or passwords in validation errors', () => {
+    const databaseUrl =
+      'postgresql://local_user:super-secret-password@127.0.0.1:5432/db?schema=public';
+    let caught: unknown;
+
+    try {
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        REDIS_URL: 'redis://:super-secret-password@127.0.0.1:6379',
+        PORT: 'not-a-number',
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ConfigurationError);
+    const message = (caught as Error).message;
+    expect(message).not.toContain('super-secret-password');
+    expect(message).not.toContain(databaseUrl);
+    expect(message).not.toContain('redis://');
   });
 });
