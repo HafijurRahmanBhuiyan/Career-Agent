@@ -1,0 +1,53 @@
+export enum ApiErrorCode {
+  BAD_REQUEST = 'BAD_REQUEST',
+  VALIDATION_ERROR = 'VALIDATION_ERROR',
+  UNAUTHORIZED = 'UNAUTHORIZED',
+  FORBIDDEN = 'FORBIDDEN',
+  NOT_FOUND = 'NOT_FOUND',
+  RATE_LIMITED = 'RATE_LIMITED',
+  PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE',
+  INTERNAL_ERROR = 'INTERNAL_ERROR',
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+export function statusToErrorCode(status: number, hasDetails = false): ApiErrorCode {
+  switch (status) {
+    case 400:
+      return hasDetails ? ApiErrorCode.VALIDATION_ERROR : ApiErrorCode.BAD_REQUEST;
+    case 401:
+      return ApiErrorCode.UNAUTHORIZED;
+    case 403:
+      return ApiErrorCode.FORBIDDEN;
+    case 404:
+      return ApiErrorCode.NOT_FOUND;
+    case 413:
+      return ApiErrorCode.PAYLOAD_TOO_LARGE;
+    case 429:
+      return ApiErrorCode.RATE_LIMITED;
+    default:
+      return status >= 500 ? ApiErrorCode.INTERNAL_ERROR : ApiErrorCode.BAD_REQUEST;
+  }
+}
+
+export function publicMessageForStatus(status: number): string {
+  switch (status) {
+    case 400:
+      return 'Bad request';
+    case 401:
+      return 'Unauthorized';
+    case 403:
+      return 'Forbidden';
+    case 404:
+      return 'Not found';
+    case 413:
+      return 'Payload too large';
+    case 429:
+      return 'Too many requests';
+    default:
+      return status >= 500 ? 'Internal server error' : 'Request failed';
+  }
+}

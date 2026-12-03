@@ -1,0 +1,72 @@
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
+import { FastifyReply, FastifyRequest } from 'fastify';
+import { ApiValidationException } from './validation';
+import { publicMessageForStatus, statusToErrorCode } from './error-codes';
+import { isValidRequestId, resolveRequestId } from './request-id';
+
+function getStatusCode(exception: unknown): number {
+  if (exception instanceof HttpException) {
+    return exception.getStatus();
+  }
+
+  if (typeof exception === 'object' && exception !== null) {
+    const candidate = exception as { statusCode?: unknown; status?: unknown };
+
+    if (typeof candidate.statusCode === 'number') {
+      return candidate.statusCode;
+    }
+    if (typeof candidate.status === 'number') {
+      return candidate.status;
+    }
+  }
+
+  return 500;
+}
+
+@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const request = ctx.getRequest<FastifyRequest>();
+    const reply = ctx.getResponse<FastifyReply>();
+
+    if (reply.sent) {
+      return;
+    }
+
+    const requestId =
+      typeof request.id === 'string' && isValidRequestId(request.id)
+        ? request.id
+        : resolveRequestId(request.headers['x-request-id']);
+
+    const status = getStatusCode(exception);
+    const details = exception instanceof ApiValidationException ? exception.details : undefined;
+    const code = statusToErrorCode(status, details !== undefined);
+
+    const logContext = {
+      requestId,
+      statusCode: status,
+      method: request.method,
+      path: request.url,
+    };
+
+    if (status >= 500) {
+      this.logger.error({ ...logContext, err: exception }, 'Unhandled exception');
+    } else {
+      this.logger.warn(logContext, 'Request failed');
+    }
+
+    reply.header('X-Request-Id', requestId);
+    reply.status(status).send({
+      error: {
+        code,
+        message:
+          details !== undefined ? 'Request validation failed' : publicMessageForStatus(status),
+        ...(details !== undefined ? { details } : {}),
+        requestId,
+      },
+    });
+  }
+}

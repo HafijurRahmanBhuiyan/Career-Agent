@@ -2,3 +2,7 @@ node_modules
 dist
 .env
 .DS_Store
+backend/dist
+backend/coverage
+backend/.env
+backend/*.tsbuildinfo
