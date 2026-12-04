@@ -6,6 +6,7 @@ export enum ApiErrorCode {
   NOT_FOUND = 'NOT_FOUND',
   RATE_LIMITED = 'RATE_LIMITED',
   PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE',
+  SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }
 
@@ -28,6 +29,8 @@ export function statusToErrorCode(status: number, hasDetails = false): ApiErrorC
       return ApiErrorCode.PAYLOAD_TOO_LARGE;
     case 429:
       return ApiErrorCode.RATE_LIMITED;
+    case 503:
+      return ApiErrorCode.SERVICE_UNAVAILABLE;
     default:
       return status >= 500 ? ApiErrorCode.INTERNAL_ERROR : ApiErrorCode.BAD_REQUEST;
   }
@@ -47,6 +50,8 @@ export function publicMessageForStatus(status: number): string {
       return 'Payload too large';
     case 429:
       return 'Too many requests';
+    case 503:
+      return 'Service temporarily unavailable';
     default:
       return status >= 500 ? 'Internal server error' : 'Request failed';
   }

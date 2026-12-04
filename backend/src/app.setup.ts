@@ -2,8 +2,10 @@ import { Type, ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { OpenAPIObject } from '@nestjs/swagger';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
+import cookie from '@fastify/cookie';
 import type { RawRequestDefaultExpression } from 'fastify';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
@@ -14,6 +16,7 @@ import { resolveRequestId } from './common/request-id';
 import { validationExceptionFactory } from './common/validation';
 
 const HEALTH_PATHS = new Set(['/api/v1/health/live', '/api/v1/health/ready']);
+const AUTH_PATH_PREFIX = '/api/v1/auth/';
 
 export function createFastifyAdapter(config: AppConfig): FastifyAdapter {
   return new FastifyAdapter({
@@ -31,11 +34,43 @@ function setupSwagger(app: NestFastifyApplication): void {
     .setDescription('REST API for the Career Agent platform.')
     .setVersion('1.0')
     .addTag('health', 'Liveness and readiness probes')
+    .addCookieAuth(
+      'ca_session',
+      {
+        type: 'apiKey',
+        in: 'cookie',
+        description:
+          'Opaque session cookie (`__Host-ca_session` when COOKIE_SECURE is true, otherwise `ca_session`). HttpOnly and SameSite=Lax.',
+      },
+      'sessionCookie',
+    )
     .addServer('/')
     .build();
 
-  const documentFactory = () =>
-    SwaggerModule.createDocument(app, documentConfig, { deepScanRoutes: true });
+  const documentFactory = (): OpenAPIObject => {
+    const document = SwaggerModule.createDocument(app, documentConfig, { deepScanRoutes: true });
+    const logoutPath = Object.keys(document.paths ?? {}).find((path) =>
+      path.endsWith('/auth/logout'),
+    );
+    const logoutOperation =
+      logoutPath === undefined ? undefined : document.paths?.[logoutPath]?.post;
+
+    if (logoutOperation !== undefined) {
+      logoutOperation.parameters = [
+        ...(logoutOperation.parameters ?? []),
+        {
+          name: 'X-CSRF-Token',
+          in: 'header',
+          required: true,
+          description: 'CSRF token returned by /auth/google or /auth/me.',
+          schema: { type: 'string' },
+        },
+      ];
+      logoutOperation.security = [...(logoutOperation.security ?? []), { sessionCookie: [] }];
+    }
+
+    return document;
+  };
 
   SwaggerModule.setup('api/docs', app, documentFactory, {
     jsonDocumentUrl: 'api/docs-json',
@@ -60,6 +95,11 @@ export async function configureApp(app: NestFastifyApplication, config: AppConfi
   });
 
   instance.addHook('onSend', async (request, reply, payload) => {
+    const [requestPath = ''] = request.url.split('?');
+    if (requestPath.startsWith(AUTH_PATH_PREFIX)) {
+      reply.header('cache-control', 'no-store');
+    }
+
     if (reply.statusCode === 429) {
       reply.header('content-type', 'application/json; charset=utf-8');
       return JSON.stringify({
@@ -100,6 +140,8 @@ export async function configureApp(app: NestFastifyApplication, config: AppConfi
       },
     },
   });
+
+  await app.register(cookie);
 
   await app.register(rateLimit, {
     global: true,

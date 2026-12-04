@@ -64,4 +64,36 @@ export class AppConfigService {
   get redisUrl(): string {
     return this.values.redisUrl;
   }
+
+  get googleClientId(): string {
+    return this.values.googleClientId;
+  }
+
+  get cookieSecure(): boolean {
+    return this.values.cookieSecure;
+  }
+
+  get sessionAbsoluteTtlDays(): number {
+    return this.values.sessionAbsoluteTtlDays;
+  }
+
+  get sessionIdleTtlDays(): number {
+    return this.values.sessionIdleTtlDays;
+  }
+
+  get maxSessionsPerUser(): number {
+    return this.values.maxSessionsPerUser;
+  }
+
+  get nonceTtlSeconds(): number {
+    return this.values.nonceTtlSeconds;
+  }
+
+  get authRateLimitMax(): number {
+    return this.values.authRateLimitMax;
+  }
+
+  get authRateLimitWindowMs(): number {
+    return this.values.authRateLimitWindowMs;
+  }
 }

@@ -3,6 +3,7 @@ import { ConfigurationError, loadConfig } from './config.schema';
 const LOCAL_ENV = {
   DATABASE_URL: 'postgresql://local_user:local_pass@127.0.0.1:5432/career_agent?schema=public',
   REDIS_URL: 'redis://:local_pass@127.0.0.1:6379',
+  GOOGLE_CLIENT_ID: 'google-client-id-test',
 };
 
 describe('loadConfig', () => {
@@ -23,6 +24,14 @@ describe('loadConfig', () => {
       databaseUrl: LOCAL_ENV.DATABASE_URL,
       databasePoolMax: 10,
       redisUrl: LOCAL_ENV.REDIS_URL,
+      googleClientId: LOCAL_ENV.GOOGLE_CLIENT_ID,
+      cookieSecure: false,
+      sessionAbsoluteTtlDays: 30,
+      sessionIdleTtlDays: 7,
+      maxSessionsPerUser: 10,
+      nonceTtlSeconds: 300,
+      authRateLimitMax: 10,
+      authRateLimitWindowMs: 60_000,
     });
   });
 
@@ -101,6 +110,33 @@ describe('loadConfig', () => {
     });
 
     expect(config.enableDocs).toBe(true);
+  });
+
+  it('requires GOOGLE_CLIENT_ID', () => {
+    expect(() => loadConfig({ ...LOCAL_ENV, GOOGLE_CLIENT_ID: undefined })).toThrow(
+      /GOOGLE_CLIENT_ID/,
+    );
+  });
+
+  it('rejects an idle session TTL above the absolute TTL', () => {
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        SESSION_IDLE_TTL_DAYS: '91',
+      }),
+    ).toThrow(/SESSION_IDLE_TTL_DAYS/);
+  });
+
+  it('requires COOKIE_SECURE to be true in production', () => {
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, NODE_ENV: 'production', COOKIE_SECURE: 'false' }),
+    ).toThrow(/COOKIE_SECURE/);
+  });
+
+  it('allows COOKIE_SECURE to be false outside production', () => {
+    const config = loadConfig({ ...LOCAL_ENV, COOKIE_SECURE: 'false' });
+
+    expect(config.cookieSecure).toBe(false);
   });
 
   it('requires DATABASE_URL and REDIS_URL', () => {

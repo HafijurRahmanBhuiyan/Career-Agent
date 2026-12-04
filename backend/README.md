@@ -73,12 +73,31 @@ All values are validated with zod at startup. The process exits with a readable 
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Positive integer |
 | `BODY_LIMIT_BYTES` | `1048576` | Positive integer |
 | `ENABLE_DOCS` | `true` in development/test, `false` in production | `true` or `false` |
-| `DATABASE_URL` | required | `postgresql://` or `postgres://` URL |
-| `DATABASE_POOL_MAX` | `10` | Integer, 1–100 |
-| `REDIS_URL` | required | `redis://` or `rediss://` URL |
-| `TEST_DATABASE_URL` | required for tests | Must point to a database ending in `_test` |
+| `GOOGLE_CLIENT_ID` | required | non-empty; must match frontend `VITE_GOOGLE_CLIENT_ID`; not a secret |
+| `COOKIE_SECURE` | `false` in development, `true` in production | **required to be `true` in production**; otherwise `false`. Cookie will be `__Host-ca_session` when `true`, otherwise `ca_session`. |
+| `SESSION_ABSOLUTE_TTL_DAYS` | `30` | integer 1–365 |
+| `SESSION_IDLE_TTL_DAYS` | `7` | integer 1–90, must not exceed the absolute TTL |
+| `MAX_SESSIONS_PER_USER` | `10` | integer 1–100 |
+| `NONCE_TTL_SECONDS` | `300` | integer 30–900 |
+| `AUTH_RATE_LIMIT_MAX` | `10` | integer |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `60000` | integer |
 
-Only `backend/.env.example` belongs in Git. Never commit `backend/.env` or real secrets. The frontend does not read backend environment variables.
+Only `backend/.env.example` belongs in Git. Never commit `backend/.env` or real secrets.
+
+## Authentication configuration
+
+All values are validated with zod at startup. The process exits with a readable message when validation fails. Errors never include a connection URL, password or query parameter.
+
+| Variable | Default | Rules |
+| --- | --- | --- |
+| `GOOGLE_CLIENT_ID` | required | non-empty; must match frontend `VITE_GOOGLE_CLIENT_ID`; not a secret |
+| `COOKIE_SECURE` | `false` in development, `true` in production | **required to be `true` in production**; otherwise `false`. Cookie will be `__Host-ca_session` when `true`, otherwise `ca_session`. |
+| `SESSION_ABSOLUTE_TTL_DAYS` | `30` | integer 1–365 |
+| `SESSION_IDLE_TTL_DAYS` | `7` | integer 1–90, must not exceed the absolute TTL |
+| `MAX_SESSIONS_PER_USER` | `10` | integer 1–100 |
+| `NONCE_TTL_SECONDS` | `300` | integer 30–900 |
+| `AUTH_RATE_LIMIT_MAX` | `10` | integer |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `60000` | integer |
 
 ## API
 

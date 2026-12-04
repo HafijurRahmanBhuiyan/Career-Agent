@@ -1,0 +1,37 @@
+# Authorization
+
+Phase 3 introduces default-deny authorization for the API.
+
+## Guards
+
+Global guards run in a fixed order:
+
+1. **Origin guard** — every non-safe method (POST, PUT, PATCH, DELETE) must send an
+   `Origin` header exactly equal to `WEB_ORIGIN`; otherwise the request is rejected
+   with `FORBIDDEN`.
+2. **Session guard** — every Nest route requires a valid session unless decorated
+   with `@Public()`. Public routes in this phase: health, `auth/nonce`, `auth/google`.
+   Swagger docs (`/api/docs`, `/api/docs-json`) are Fastify routes registered outside
+   Nest guards when docs are enabled, so they do not need an exception in the guard.
+3. **CSRF guard** — for non-safe methods on session-protected routes, the request
+   must carry `X-CSRF-Token` matching the session's CSRF token hash
+   (constant-time comparison); otherwise `FORBIDDEN`.
+4. **Roles guard** — routes can declare `@Roles(...)`; the request is allowed only
+   when the route's role list includes the authenticated user's database role.
+   ADMIN does not implicitly inherit USER routes.
+
+Unknown routes return `404`.
+
+## Rules for future modules
+
+- Every route is protected by default; opt out explicitly with `@Public()` and justify it.
+- Every database query for user-owned data must be scoped by the `userId` from the
+  session (`request.auth.user.id` via `@CurrentUser()`), never from the request body.
+- A route's role list is an allow-list: every listed role may use it and every
+  unlisted role gets `403 FORBIDDEN`. `@Roles('USER')` denies ADMIN and vice versa;
+  use `@Roles('USER', 'ADMIN')` when both should be allowed. ADMIN is not implied.
+- Role checks use the role stored in the database (`users.role`); client-provided
+  roles are rejected by validation and never trusted.
+- Suspended users are treated as unauthenticated (`FORBIDDEN` / `UNAUTHORIZED`).
+
+See `docs/authentication.md` for the session and cookie design.

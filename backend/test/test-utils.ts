@@ -2,6 +2,7 @@ import { Type } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { createApplication } from '../src/app.setup';
 import { AppConfig, loadConfig } from '../src/config/config.schema';
+import { PrismaService } from '../src/prisma/prisma.service';
 import { TestAppModule } from './test-app.module';
 
 export interface TestApplication {
@@ -25,4 +26,10 @@ export async function createTestApp(
   await app.getHttpAdapter().getInstance().ready();
 
   return { app, config };
+}
+
+export async function resetAuthDatabase(prisma: PrismaService): Promise<void> {
+  await prisma.auditLog.deleteMany({});
+  await prisma.session.deleteMany({});
+  await prisma.user.deleteMany({});
 }

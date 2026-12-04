@@ -186,6 +186,7 @@ describe('Core application (e2e)', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/test/validate',
+        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
         payload: { name: '', age: 0, extra: true },
       });
       const body = parseJson<ErrorEnvelope>(response.body);
@@ -207,6 +208,7 @@ describe('Core application (e2e)', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/test/validate',
+        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
         payload: { name: 'Ada', age: 30, extra: true },
       });
       const body = parseJson<ErrorEnvelope>(response.body);
@@ -222,7 +224,7 @@ describe('Core application (e2e)', () => {
       const response = await app.inject({
         method: 'POST',
         url: '/api/v1/test/validate',
-        headers: { 'content-type': 'application/json' },
+        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
         payload: '{"name":',
       });
       const body = parseJson<ErrorEnvelope>(response.body);
@@ -269,6 +271,41 @@ describe('Core application (e2e)', () => {
       expect(document.paths['/api/v1/health/live']).toBeDefined();
       expect(document.paths['/api/v1/health/ready']).toBeDefined();
       expect(document.components?.schemas?.ErrorResponseDto).toBeDefined();
+    });
+
+    it('documents the session cookie scheme and CSRF header on logout', async () => {
+      const response = await app.inject({ method: 'GET', url: '/api/docs-json' });
+      const document = parseJson<{
+        components?: { securitySchemes?: Record<string, Record<string, unknown>> };
+        paths: Record<
+          string,
+          {
+            post?: {
+              parameters?: Array<Record<string, unknown>>;
+              security?: Array<Record<string, unknown>>;
+            };
+          }
+        >;
+      }>(response.body);
+
+      expect(response.statusCode).toBe(200);
+      expect(document.components?.securitySchemes?.sessionCookie).toMatchObject({
+        type: 'apiKey',
+        in: 'cookie',
+        name: 'ca_session',
+      });
+
+      const logoutPath = Object.keys(document.paths).find((path) => path.endsWith('/auth/logout'));
+      expect(logoutPath).toBeDefined();
+      const logout = logoutPath === undefined ? undefined : document.paths[logoutPath]?.post;
+      expect(logout?.parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'X-CSRF-Token', in: 'header', required: true }),
+        ]),
+      );
+      expect(logout?.security).toEqual(
+        expect.arrayContaining([expect.objectContaining({ sessionCookie: [] })]),
+      );
     });
   });
 });
@@ -341,7 +378,7 @@ describe('Body limit (e2e)', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/test/validate',
-      headers: { 'content-type': 'application/json' },
+      headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
       payload: JSON.stringify({ name: 'a'.repeat(500), age: 30 }),
     });
     const body = parseJson<ErrorEnvelope>(response.body);

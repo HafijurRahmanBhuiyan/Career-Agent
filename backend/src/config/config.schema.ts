@@ -76,8 +76,32 @@ const rawEnvSchema = z
       .refine((value) => isConnectionUrl(value, REDIS_PROTOCOLS), {
         message: 'must be a redis:// or rediss:// URL',
       }),
+    GOOGLE_CLIENT_ID: z.string().trim().min(1),
+    COOKIE_SECURE: z.preprocess(parseBoolean, z.boolean().optional()),
+    SESSION_ABSOLUTE_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    SESSION_IDLE_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+    MAX_SESSIONS_PER_USER: z.coerce.number().int().min(1).max(100).default(10),
+    NONCE_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1).default(60_000),
   })
   .superRefine((env, ctx) => {
+    if (env.SESSION_IDLE_TTL_DAYS > env.SESSION_ABSOLUTE_TTL_DAYS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_IDLE_TTL_DAYS'],
+        message: 'must not exceed SESSION_ABSOLUTE_TTL_DAYS',
+      });
+    }
+
+    if (env.NODE_ENV === 'production' && env.COOKIE_SECURE === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COOKIE_SECURE'],
+        message: 'must be true in production',
+      });
+    }
+
     if (env.WEB_ORIGIN.includes('*')) {
       ctx.addIssue({
         code: 'custom',
@@ -130,6 +154,14 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   databaseUrl: env.DATABASE_URL,
   databasePoolMax: env.DATABASE_POOL_MAX,
   redisUrl: env.REDIS_URL,
+  googleClientId: env.GOOGLE_CLIENT_ID,
+  cookieSecure: env.COOKIE_SECURE ?? env.NODE_ENV === 'production',
+  sessionAbsoluteTtlDays: env.SESSION_ABSOLUTE_TTL_DAYS,
+  sessionIdleTtlDays: env.SESSION_IDLE_TTL_DAYS,
+  maxSessionsPerUser: env.MAX_SESSIONS_PER_USER,
+  nonceTtlSeconds: env.NONCE_TTL_SECONDS,
+  authRateLimitMax: env.AUTH_RATE_LIMIT_MAX,
+  authRateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
 }));
 
 export type AppConfig = z.infer<typeof envSchema>;

@@ -33,6 +33,7 @@
     "infra:reset": "echo \"WARNING: deleting local PostgreSQL and Redis data volumes\" && docker compose -f ../docker-compose.yml --env-file .env down -v"
   },
   "dependencies": {
+    "@fastify/cookie": "11.1.5",
     "@fastify/cors": "11.4.3",
     "@fastify/helmet": "13.2.0",
     "@fastify/rate-limit": "11.3.0",
@@ -47,6 +48,7 @@
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "fastify": "5.12.8",
+    "google-auth-library": "11.3.4",
     "ioredis": "6.1.1",
     "nestjs-pino": "5.3.2",
     "pg": "8.23.1",

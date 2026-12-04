@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsInt, IsNotEmpty, IsString, Min } from 'class-validator';
+import { Public } from '../src/modules/auth/decorators/public.decorator';
 
 export class ValidationTestDto {
   @ApiProperty({ example: 'Ada' })
@@ -15,6 +16,7 @@ export class ValidationTestDto {
 }
 
 @Controller('test')
+@Public()
 export class ValidationTestController {
   @Get('ping')
   ping(): { ok: true } {

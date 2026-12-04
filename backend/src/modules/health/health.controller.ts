@@ -2,6 +2,7 @@ import { Controller, Get, Res } from '@nestjs/common';
 import { ApiExtraModels, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
+import { Public } from '../auth/decorators/public.decorator';
 import { ReadinessReport, ReadinessService } from './checks/readiness.service';
 
 export interface LiveHealthResponse {
@@ -30,6 +31,7 @@ const READINESS_SCHEMA = {
 @ApiTags('health')
 @ApiExtraModels(ErrorResponseDto)
 @Controller('health')
+@Public()
 export class HealthController {
   constructor(private readonly readiness: ReadinessService) {}
 

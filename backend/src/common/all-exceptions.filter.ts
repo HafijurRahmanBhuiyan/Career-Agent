@@ -1,5 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { ApiErrorException } from './api-error.exception';
 import { ApiValidationException } from './validation';
 import { publicMessageForStatus, statusToErrorCode } from './error-codes';
 import { isValidRequestId, resolveRequestId } from './request-id';
@@ -43,7 +44,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const status = getStatusCode(exception);
     const details = exception instanceof ApiValidationException ? exception.details : undefined;
-    const code = statusToErrorCode(status, details !== undefined);
+    const apiError = exception instanceof ApiErrorException ? exception : undefined;
+    const code = apiError?.code ?? statusToErrorCode(status, details !== undefined);
 
     const logContext = {
       requestId,
@@ -63,7 +65,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error: {
         code,
         message:
-          details !== undefined ? 'Request validation failed' : publicMessageForStatus(status),
+          apiError?.publicMessage ??
+          (details !== undefined ? 'Request validation failed' : publicMessageForStatus(status)),
         ...(details !== undefined ? { details } : {}),
         requestId,
       },

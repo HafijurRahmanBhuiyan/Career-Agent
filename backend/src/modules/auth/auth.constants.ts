@@ -1,0 +1,10 @@
+export const SESSION_TOKEN_BYTES = 32;
+export const SESSION_COOKIE_NAME = 'ca_session';
+export const SECURE_SESSION_COOKIE_NAME = '__Host-ca_session';
+export const SESSION_COOKIE_PATH = '/';
+export const SESSION_LAST_SEEN_UPDATE_MS = 5 * 60 * 1000;
+export const NONCE_KEY_PREFIX = 'auth:nonce:';
+export const SIGN_IN_FAILED_MESSAGE = 'Sign-in failed';
+export const SERVICE_UNAVAILABLE_MESSAGE = 'Service temporarily unavailable';
+export const RATE_LIMITED_MESSAGE = 'Too many requests';
+export const AUTH_RATE_LIMIT_PATHS = new Set(['/api/v1/auth/nonce', '/api/v1/auth/google']);
