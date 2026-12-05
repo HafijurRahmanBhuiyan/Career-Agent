@@ -25,20 +25,66 @@ enum AuditAction {
   SESSION_LIMIT_REVOKED
 }
 
+enum ProfileBackground {
+  STUDENT
+  PROFESSIONAL
+  RESEARCH
+}
+
+enum EducationLevel {
+  SSC
+  O_LEVEL
+  HSC
+  A_LEVEL
+  DIPLOMA
+  BACHELOR
+  MASTER
+  MBA
+  PHD
+}
+
+enum ResultScale {
+  CGPA_4
+  CGPA_5
+  PERCENTAGE
+  CLASS_DIVISION
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  INTERNSHIP
+  FREELANCE
+  CONTRACT
+}
+
+enum ProfileItemKind {
+  CERTIFICATION
+  ACTIVITY
+  PUBLICATION
+}
+
 model User {
-  id            String      @id @default(uuid(7)) @db.Uuid
-  googleSub     String      @unique @map("google_sub")
-  email         String      @unique
-  emailVerified Boolean     @default(false) @map("email_verified")
-  name          String
-  pictureUrl    String?     @map("picture_url")
-  role          UserRole    @default(USER)
-  status        UserStatus  @default(ACTIVE)
-  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
-  lastLoginAt   DateTime?   @map("last_login_at") @db.Timestamptz(3)
-  sessions      Session[]
-  auditLogs     AuditLog[]
+  id               String            @id @default(uuid(7)) @db.Uuid
+  googleSub        String            @unique @map("google_sub")
+  email            String            @unique
+  emailVerified    Boolean           @default(false) @map("email_verified")
+  name             String
+  pictureUrl       String?           @map("picture_url")
+  role             UserRole          @default(USER)
+  status           UserStatus        @default(ACTIVE)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastLoginAt      DateTime?         @map("last_login_at") @db.Timestamptz(3)
+  sessions         Session[]
+  auditLogs        AuditLog[]
+  profile          Profile?
+  education        Education[]
+  experiences      Experience[]
+  projects         Project[]
+  profileItems     ProfileItem[]
+  profileSkills    ProfileSkill[]
+  profileLanguages ProfileLanguage[]
 
   @@map("users")
 }
@@ -74,4 +120,112 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([action, createdAt])
   @@map("audit_logs")
+}
+
+model Profile {
+  userId         String            @id @map("user_id") @db.Uuid
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  background     ProfileBackground @default(STUDENT)
+  fullName       String            @default("") @map("full_name") @db.VarChar(200)
+  headline       String            @default("") @db.VarChar(200)
+  contactEmail   String            @default("") @map("contact_email") @db.VarChar(254)
+  phone          String            @default("") @db.VarChar(200)
+  location       String            @default("") @db.VarChar(200)
+  linkedinUrl    String            @default("") @map("linkedin_url") @db.VarChar(500)
+  githubUrl      String            @default("") @map("github_url") @db.VarChar(500)
+  summary        String            @default("") @db.VarChar(3000)
+  achievements   String            @default("") @db.Text
+  referencesText String            @default("") @map("references_text") @db.Text
+  hiddenSections String[]          @default([]) @map("hidden_sections")
+  version        Int               @default(1)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("profiles")
+}
+
+model Education {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level       EducationLevel @default(BACHELOR)
+  institute   String         @default("") @db.VarChar(200)
+  degree      String         @default("") @db.VarChar(200)
+  major       String         @default("") @db.VarChar(200)
+  passingYear Int?           @map("passing_year")
+  resultScale ResultScale?   @map("result_scale")
+  resultValue String         @default("") @map("result_value") @db.VarChar(40)
+  thesis      String         @default("") @db.Text
+  sortOrder   Int            @map("sort_order")
+
+  @@index([userId, sortOrder])
+  @@map("education")
+}
+
+model Experience {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  userId         String         @map("user_id") @db.Uuid
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company        String         @default("") @db.VarChar(200)
+  role           String         @default("") @db.VarChar(200)
+  employmentType EmploymentType @default(FULL_TIME) @map("employment_type")
+  location       String         @default("") @db.VarChar(200)
+  startMonth     DateTime?      @map("start_month") @db.Date
+  endMonth       DateTime?      @map("end_month") @db.Date
+  isCurrent      Boolean        @default(false) @map("is_current")
+  description    String         @default("") @db.VarChar(4000)
+  sortOrder      Int            @map("sort_order")
+
+  @@index([userId, sortOrder])
+  @@map("experiences")
+}
+
+model Project {
+  id          String @id @default(uuid(7)) @db.Uuid
+  userId      String @map("user_id") @db.Uuid
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String @default("") @db.VarChar(200)
+  techStack   String @default("") @map("tech_stack") @db.VarChar(4000)
+  url         String @default("") @db.VarChar(500)
+  description String @default("") @db.VarChar(4000)
+  sortOrder   Int    @map("sort_order")
+
+  @@index([userId, sortOrder])
+  @@map("projects")
+}
+
+model ProfileItem {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  userId    String          @map("user_id") @db.Uuid
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      ProfileItemKind
+  data      Json
+  sortOrder Int             @map("sort_order")
+
+  @@index([userId, sortOrder])
+  @@map("profile_items")
+}
+
+model ProfileSkill {
+  id        String @id @default(uuid(7)) @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String @db.VarChar(60)
+  nameKey   String @map("name_key") @db.VarChar(60)
+  sortOrder Int    @map("sort_order")
+
+  @@unique([userId, nameKey])
+  @@index([userId, sortOrder])
+  @@map("profile_skills")
+}
+
+model ProfileLanguage {
+  id        String @id @default(uuid(7)) @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label     String @db.VarChar(80)
+  sortOrder Int    @map("sort_order")
+
+  @@index([userId, sortOrder])
+  @@map("profile_languages")
 }

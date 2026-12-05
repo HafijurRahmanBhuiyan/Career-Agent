@@ -4,6 +4,7 @@ export enum ApiErrorCode {
   UNAUTHORIZED = 'UNAUTHORIZED',
   FORBIDDEN = 'FORBIDDEN',
   NOT_FOUND = 'NOT_FOUND',
+  CONFLICT = 'CONFLICT',
   RATE_LIMITED = 'RATE_LIMITED',
   PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE',
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
@@ -25,6 +26,8 @@ export function statusToErrorCode(status: number, hasDetails = false): ApiErrorC
       return ApiErrorCode.FORBIDDEN;
     case 404:
       return ApiErrorCode.NOT_FOUND;
+    case 409:
+      return ApiErrorCode.CONFLICT;
     case 413:
       return ApiErrorCode.PAYLOAD_TOO_LARGE;
     case 429:
@@ -46,6 +49,8 @@ export function publicMessageForStatus(status: number): string {
       return 'Forbidden';
     case 404:
       return 'Not found';
+    case 409:
+      return 'Conflict';
     case 413:
       return 'Payload too large';
     case 429:

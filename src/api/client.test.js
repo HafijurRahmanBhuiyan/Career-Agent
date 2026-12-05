@@ -70,6 +70,26 @@ describe('api client', () => {
     await expect(promise).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('preserves validation details from the error envelope', async () => {
+    const details = [{ field: 'contactEmail', message: 'must be valid' }];
+    fetchMock.mockResolvedValue(
+      jsonResponse(400, { error: { code: 'VALIDATION_ERROR', message: 'Invalid', details } }),
+    );
+
+    await expect(apiFetch('/profile', { method: 'PUT', body: {} })).rejects.toMatchObject({
+      details,
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+
+  it('uses an empty details array when the error envelope has none', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(400, { error: { code: 'BAD_REQUEST' } }));
+    await expect(apiFetch('/profile', { method: 'PUT', body: {} })).rejects.toMatchObject({
+      details: [],
+    });
+  });
+
   it('invokes the registered unauthorized handler once per 401 for non-excluded paths', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(401, { error: { code: 'UNAUTHORIZED', message: 'Unauthorized', requestId: 'req-1' } }),

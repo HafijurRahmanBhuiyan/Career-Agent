@@ -41,15 +41,31 @@ Useful scripts:
 
 ## Prisma schema and migrations
 
-The schema is `backend/prisma/schema.prisma`. It currently defines one `User` model mapped to `users`:
+The schema is `backend/prisma/schema.prisma`. It defines the following models:
 
-- `id`: UUID primary key generated with Prisma's `uuid(7)` (UUID version 7).
-- `google_sub`, `email`, `email_verified`, `name`, `picture_url`, `role`, `status`, `created_at`, `updated_at` and `last_login_at` use snake_case database column names.
-- `UserRole` (`USER`, `ADMIN`) and `UserStatus` (`ACTIVE`, `SUSPENDED`) are PostgreSQL enums.
-- All timestamp columns are `timestamptz(3)`.
-- The first migration includes `CONSTRAINT "users_email_lowercase" CHECK ("email" = lower("email"))`.
+- `User` mapped to `users`:
+  - `id`: UUID primary key generated with Prisma's `uuid(7)` (UUID version 7).
+  - `google_sub`, `email`, `email_verified`, `name`, `picture_url`, `role`, `status`, `created_at`, `updated_at` and `last_login_at` use snake_case database column names.
+  - `UserRole` (`USER`, `ADMIN`) and `UserStatus` (`ACTIVE`, `SUSPENDED`) are PostgreSQL enums.
+  - All timestamp columns are `timestamptz(3)`.
+- `Profile` mapped to `profiles`, keyed by `user_id` (one row per user):
+  - `background` uses the `ProfileBackground` enum; `hidden_sections` is a `text[]`.
+  - `version` starts at `1` and increments on every successful `PUT /api/v1/profile`.
+  - Text columns use the same limits as the API DTOs (for example `full_name VARCHAR(200)`, `summary VARCHAR(3000)`).
+- Ordered child tables `education`, `experiences`, `projects`, `profile_items`, `profile_skills` and `profile_languages`:
+  - Each row stores `user_id`, `sort_order` and a foreign key to `users` with `ON DELETE CASCADE`.
+  - `education` and `experiences` use the `EducationLevel`, `ResultScale` and `EmploymentType` enums.
+  - `profile_items` stores certifications, activities and publications as JSONB tagged by `ProfileItemKind`.
+  - `profile_skills` has a unique `(user_id, name_key)` index for case-insensitive de-duplication.
+  - Every child table has an index on `(user_id, sort_order)`, which is the read order.
+- `Session` and `AuditLog` from Phase 3 remain unchanged.
 
-Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraint lives in the committed migration SQL and is asserted by integration tests. Migrations are committed under `backend/prisma/migrations/`.
+Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraints live in the committed migration SQL and are asserted by integration tests. The profile migration adds:
+
+- `CONSTRAINT "education_year_range" CHECK ("passing_year" IS NULL OR ("passing_year" >= 1950 AND "passing_year" <= 2100))`
+- `CONSTRAINT "experiences_dates_ordered" CHECK ("end_month" IS NULL OR "start_month" IS NULL OR "end_month" >= "start_month")`
+
+Migrations are committed under `backend/prisma/migrations/`. See `docs/profile.md` for the API contract.
 
 Generated Prisma Client code lives in `backend/src/generated/prisma/` and is gitignored. `postinstall` and `prebuild` run `prisma generate`, so `npm ci && npm run build` works on a clean checkout.
 

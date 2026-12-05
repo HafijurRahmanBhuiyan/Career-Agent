@@ -5,13 +5,14 @@
 export const API_BASE_PATH = '/api/v1';
 
 export class ApiError extends Error {
-  constructor(statusCode, code, message, requestId) {
+  constructor(statusCode, code, message, requestId, details = []) {
     super(message);
     this.name = 'ApiError';
     this.statusCode = statusCode;
     this.code = code;
     this.message = message;
     this.requestId = requestId ?? null;
+    this.details = Array.isArray(details) ? details : [];
   }
 }
 
@@ -46,7 +47,7 @@ function isUnauthorizedHandlerExcludedPath(path) {
   return UNAUTHORIZED_HANDLER_EXCLUDED_PATHS.has(key);
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, keepalive = false } = {}) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const upperMethod = method.toUpperCase();
   const hasBody = body !== undefined && body !== null;
@@ -59,6 +60,7 @@ async function request(path, { method = 'GET', body } = {}) {
       method: upperMethod,
       credentials: 'same-origin',
       headers,
+      keepalive,
       body: hasBody ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -70,16 +72,17 @@ async function request(path, { method = 'GET', body } = {}) {
     const code = error.code || 'REQUEST_FAILED';
     const message = error.message || 'Request failed';
     const requestId = error.requestId || null;
+    const details = Array.isArray(error.details) ? error.details : [];
     if (response.status === 401 && !isUnauthorizedHandlerExcludedPath(normalizedPath)) {
       unauthorizedHandler?.();
     }
-    throw new ApiError(response.status, code, message, requestId);
+    throw new ApiError(response.status, code, message, requestId, details);
   }
   return payload;
 }
 
 // Public API used by the auth context and pages.
 export async function apiFetch(path, options = {}) {
-  const { method, body } = options;
-  return request(path, { method, body });
+  const { method, body, keepalive } = options;
+  return request(path, { method, body, keepalive });
 }

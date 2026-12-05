@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { html } from '../lib/html.js';
 import { Ic } from '../components/Icon.js';
-import { D } from '../lib/constants.js';
+import { useProfile } from '../api/useProfile.js';
 import { toggleTheme } from '../lib/theme.js';
 import { Dash } from './Dashboard.js';
 import { Assist } from './Assistant.js';
@@ -17,16 +17,13 @@ const NAV = [['dashboard', 'home', 'Dashboard'], ['assistant', 'spark', 'AI Assi
 const PAGES = { dashboard: Dash, assistant: Assist, profile: Profile, cv: CVPage, github: Gh, linkedin: Li, jobs: Jobs, inbox: Inbox, settings: Prov };
 
 export function Shell({ user, signOut, pg, go }) {
-  const key = 'ca:' + user.email; // profile data is stored per signed-in user
-  const [d, setD] = useState(() => { try { return { ...D, ...JSON.parse(localStorage.getItem(key) || '{}') }; } catch { return D; } });
   const [c, setC] = useState({ github: 0, linkedin: 0, gmail: 0, ai: 0 });
   const [open, setOpen] = useState(false);
   const [t, setT] = useState('');
   const tm = useRef();
-  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(d)); } catch { /* storage unavailable */ } }, [d, key]);
-  useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [pg]);
-  const set = (k, v) => setD((p) => ({ ...p, [k]: v }));
   const T = (m) => { setT(m); clearTimeout(tm.current); tm.current = setTimeout(() => setT(''), 3200); };
+  const { data: d, set, status } = useProfile(user.email, T);
+  useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [pg]);
   const tog = (k) => { setC((p) => ({ ...p, [k]: p[k] ? 0 : 1 })); T(c[k] ? 'Disconnected.' : 'Connected in preview. Real OAuth comes with the backend.'); };
   const P = { d, set, c, tog, T, go, ai: () => setC((p) => ({ ...p, ai: 1 })) };
   const Pg = PAGES[pg] || Dash;
@@ -41,6 +38,6 @@ export function Shell({ user, signOut, pg, go }) {
       <div class="uc"><span class="av">${user.picture ? html`<img src=${user.picture} alt="" referrerpolicy="no-referrer"/>` : user.name[0].toUpperCase()}</span><div class="un"><b>${user.name}</b><small>${user.email}</small></div></div>
       <a onClick=${signOut}><${Ic} n="out"/>Sign out</a>
     </aside>
-    <main><${Pg} ...${P}/></main></div>
+    <main>${status === 'ready' ? html`<${Pg} ...${P}/>` : html`<section><p class="mu sm">${status === 'loading' ? 'Loading profile…' : 'Could not load your profile. Reload the page to try again.'}</p></section>`}</main></div>
     <div id="toast" role="status" class=${t ? 'on' : ''}>${t}</div></div>`;
 }

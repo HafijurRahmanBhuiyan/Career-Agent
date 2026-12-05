@@ -22,6 +22,14 @@ Global guards run in a fixed order:
 
 Unknown routes return `404`.
 
+## Current protected routes
+
+`GET /api/v1/profile` requires a valid session. `PUT /api/v1/profile`
+additionally requires the `Origin` and `X-CSRF-Token` checks above. Both routes
+take the user id from `@CurrentUser()` and filter every profile query by it.
+Request bodies cannot select a different user or role; unknown fields are
+rejected. See `docs/profile.md` for the profile contract.
+
 ## Rules for future modules
 
 - Every route is protected by default; opt out explicitly with `@Public()` and justify it.

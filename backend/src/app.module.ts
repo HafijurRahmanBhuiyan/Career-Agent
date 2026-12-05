@@ -5,6 +5,7 @@ import { AppConfigService } from './config/app-config.service';
 import { createPinoHttpOptions } from './common/logging';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 
@@ -22,6 +23,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     AuthModule,
     HealthModule,
+    ProfileModule,
   ],
 })
 export class AppModule {}

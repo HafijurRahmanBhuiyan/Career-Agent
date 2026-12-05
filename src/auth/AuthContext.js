@@ -21,6 +21,14 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    try {
+      localStorage.removeItem('career-agent:user');
+    } catch {
+      // Ignore unavailable browser storage.
+    }
+  }, []);
+
+  useEffect(() => {
     setUnauthorizedHandler(() => {
       setCsrfToken(null);
       setUser(null);
