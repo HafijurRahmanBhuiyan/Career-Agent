@@ -79,6 +79,7 @@ model User {
   sessions         Session[]
   auditLogs        AuditLog[]
   profile          Profile?
+  cvs              Cv[]
   education        Education[]
   experiences      Experience[]
   projects         Project[]
@@ -228,4 +229,22 @@ model ProfileLanguage {
 
   @@index([userId, sortOrder])
   @@map("profile_languages")
+}
+
+model Cv {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String           @db.VarChar(120)
+  background     ProfileBackground
+  templateKey    String           @default("classic") @map("template_key") @db.VarChar(40)
+  hiddenSections String[]         @default([]) @map("hidden_sections")
+  targetJob      String           @default("") @map("target_job") @db.Text
+  content        Json
+  version        Int              @default(1)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("cvs")
 }

@@ -8,6 +8,8 @@ export enum ApiErrorCode {
   RATE_LIMITED = 'RATE_LIMITED',
   PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE',
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
+  LIMIT_REACHED = 'LIMIT_REACHED',
+  PROFILE_REQUIRED = 'PROFILE_REQUIRED',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }
 
@@ -57,6 +59,8 @@ export function publicMessageForStatus(status: number): string {
       return 'Too many requests';
     case 503:
       return 'Service temporarily unavailable';
+    case 422:
+      return 'Request cannot be processed';
     default:
       return status >= 500 ? 'Internal server error' : 'Request failed';
   }

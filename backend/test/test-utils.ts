@@ -10,6 +10,36 @@ export interface TestApplication {
   config: AppConfig;
 }
 
+export interface CapturedStdout {
+  logs: string[];
+  restore(): void;
+}
+
+export function captureStdout(): CapturedStdout {
+  const logs: string[] = [];
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  const captureWrite = ((
+    chunk: string | Uint8Array,
+    encoding?: BufferEncoding | ((error?: Error | null) => void),
+    callback?: (error?: Error | null) => void,
+  ): boolean => {
+    logs.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    if (typeof encoding === 'function') encoding();
+    else callback?.();
+    return true;
+  }) as typeof process.stdout.write;
+  let restored = false;
+  process.stdout.write = captureWrite;
+  return {
+    logs,
+    restore() {
+      if (restored) return;
+      process.stdout.write = originalWrite;
+      restored = true;
+    },
+  };
+}
+
 export async function createTestApp(
   overrides: Record<string, string | undefined> = {},
   module: Type<unknown> = TestAppModule,

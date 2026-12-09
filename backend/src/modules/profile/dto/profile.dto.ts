@@ -255,17 +255,7 @@ export class PublicationDto {
   year?: string;
 }
 
-export class ReplaceProfileDto {
-  @ApiProperty({ minimum: 0 })
-  @IsInt()
-  @Min(0)
-  version!: number;
-
-  @ApiProperty({ enum: PROFILE_BACKGROUNDS })
-  @IsDefined()
-  @IsEnum(ProfileBackground)
-  background!: ProfileBackground;
-
+export class ProfileContentDto {
   @ApiProperty()
   @IsDefined()
   @IsString()
@@ -335,13 +325,6 @@ export class ReplaceProfileDto {
   @MaxLength(PROFILE_LIMITS.referencesText)
   referencesText!: string;
 
-  @ApiProperty({ type: [String], enum: HIDDEN_SECTIONS })
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(PROFILE_ARRAY_LIMITS.hiddenSections)
-  @IsIn(HIDDEN_SECTIONS, { each: true })
-  hiddenSections!: string[];
-
   @ApiProperty({ type: [String] })
   @IsDefined()
   @IsArray()
@@ -407,4 +390,23 @@ export class ReplaceProfileDto {
   @ValidateNested({ each: true })
   @Type(() => PublicationDto)
   publications!: PublicationDto[];
+}
+
+export class ReplaceProfileDto extends ProfileContentDto {
+  @ApiProperty({ minimum: 0 })
+  @IsInt()
+  @Min(0)
+  version!: number;
+
+  @ApiProperty({ enum: PROFILE_BACKGROUNDS })
+  @IsDefined()
+  @IsEnum(ProfileBackground)
+  background!: ProfileBackground;
+
+  @ApiProperty({ type: [String], enum: HIDDEN_SECTIONS })
+  @IsDefined()
+  @IsArray()
+  @ArrayMaxSize(PROFILE_ARRAY_LIMITS.hiddenSections)
+  @IsIn(HIDDEN_SECTIONS, { each: true })
+  hiddenSections!: string[];
 }

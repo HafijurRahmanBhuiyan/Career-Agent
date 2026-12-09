@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { FixedWindowLimiter } from '../../common/fixed-window-limiter';
 import { AuthGuard } from './guards/auth.guard';
 import { AuthController } from './auth.controller';
 import { AuthRateLimiter } from './auth-rate-limiter';
@@ -16,6 +17,7 @@ import { SessionService } from './session.service';
     AuthService,
     AuditService,
     AuthRateLimiter,
+    FixedWindowLimiter,
     GoogleTokenVerifierService,
     NonceService,
     SessionService,
@@ -28,5 +30,6 @@ import { SessionService } from './session.service';
       useClass: AuthGuard,
     },
   ],
+  exports: [FixedWindowLimiter],
 })
 export class AuthModule {}

@@ -30,6 +30,11 @@ take the user id from `@CurrentUser()` and filter every profile query by it.
 Request bodies cannot select a different user or role; unknown fields are
 rejected. See `docs/profile.md` for the profile contract.
 
+All `/api/v1/cvs` routes require a session and derive ownership exclusively from
+`@CurrentUser()`. CV queries are scoped to that user. A CV owned by another user
+returns 404 for reads, writes, deletion, duplication, refresh, and PDF download.
+CV writes also require the Origin and CSRF checks.
+
 ## Rules for future modules
 
 - Every route is protected by default; opt out explicitly with `@Public()` and justify it.

@@ -10,7 +10,7 @@ import { GOOGLE_TOKEN_VERIFIER } from '../src/modules/auth/google-token-verifier
 import type { GoogleClaims } from '../src/modules/auth/google-claims';
 import { SERVICE_UNAVAILABLE_MESSAGE } from '../src/modules/auth/auth.constants';
 import { AuthTestController } from './auth-test.controller';
-import { resetAuthDatabase } from './test-utils';
+import { captureStdout, resetAuthDatabase } from './test-utils';
 
 @Module({
   imports: [AppModule],
@@ -649,31 +649,22 @@ describe('Auth gaps - Redis unavailable (e2e)', () => {
 describe('Auth gaps - log redaction (e2e)', () => {
   let ctx: AuthAppContext;
   let logs: string[];
-  let originalWrite: typeof process.stdout.write;
+  let stdoutCapture: ReturnType<typeof captureStdout>;
+  let originalLogLevel: string | undefined;
 
   beforeAll(async () => {
-    logs = [];
-    originalWrite = process.stdout.write.bind(process.stdout);
-    const captureWrite = ((
-      chunk: string | Uint8Array,
-      _encoding?: BufferEncoding | ((err?: Error | null) => void),
-      _cb?: (err?: Error | null) => void,
-    ): boolean => {
-      const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-      logs.push(text);
-      if (typeof _encoding === 'function') _encoding();
-      else if (typeof _cb === 'function') _cb();
-      return true;
-    }) as typeof process.stdout.write;
-    process.stdout.write = captureWrite;
+    originalLogLevel = process.env.LOG_LEVEL;
+    stdoutCapture = captureStdout();
+    logs = stdoutCapture.logs;
 
     process.env.LOG_LEVEL = 'info';
     ctx = await createAuthApp({ LOG_LEVEL: 'info' });
   });
 
   afterAll(async () => {
-    process.stdout.write = originalWrite;
-    process.env.LOG_LEVEL = 'silent';
+    stdoutCapture.restore();
+    if (originalLogLevel === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = originalLogLevel;
     await ctx.app.close();
   });
 

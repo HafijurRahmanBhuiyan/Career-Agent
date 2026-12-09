@@ -79,7 +79,7 @@ function backoffMs(failureStreak) {
   return Math.min(30_000, 1000 * 2 ** Math.max(0, failureStreak - 1));
 }
 
-function friendlyField(path) {
+export function friendlyField(path) {
   const direct = {
     contactEmail: 'Email',
     linkedinUrl: 'LinkedIn',

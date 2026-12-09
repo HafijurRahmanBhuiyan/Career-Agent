@@ -6,6 +6,7 @@ import { createPinoHttpOptions } from './common/logging';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { ProfileModule } from './modules/profile/profile.module';
+import { CvModule } from './modules/cv/cv.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 
@@ -24,6 +25,7 @@ import { RedisModule } from './redis/redis.module';
     AuthModule,
     HealthModule,
     ProfileModule,
+    CvModule,
   ],
 })
 export class AppModule {}

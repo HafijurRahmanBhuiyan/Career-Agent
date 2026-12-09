@@ -2,7 +2,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import { loadConfig } from '../config/config.schema';
-import { createPinoHttpOptions, REDACTED_LOG_PATHS } from './logging';
+import {
+  createPinoHttpOptions,
+  REDACTED_LOG_PATHS,
+  serializeRequest,
+  serializeResponse,
+} from './logging';
 
 describe('createPinoHttpOptions', () => {
   const config = loadConfig({
@@ -17,12 +22,74 @@ describe('createPinoHttpOptions', () => {
     expect(REDACTED_LOG_PATHS).toEqual([
       'req.headers.authorization',
       'req.headers.cookie',
+      'req.headers["x-csrf-token"]',
       'res.headers["set-cookie"]',
+      'res.headers["content-disposition"]',
     ]);
     expect(options.redact).toMatchObject({
       paths: [...REDACTED_LOG_PATHS],
       censor: '[Redacted]',
     });
+  });
+
+  it('whitelists request and response fields and headers', () => {
+    const req = serializeRequest({
+      id: 'request-id-1234',
+      method: 'GET',
+      url: '/api/v1/cvs/123/pdf?private=value',
+      remoteAddress: '127.0.0.1',
+      headers: {
+        'x-request-id': 'request-id-1234',
+        'user-agent': 'test-agent',
+        origin: 'https://example.test',
+        'content-type': 'application/json',
+        'content-length': '12',
+        cookie: 'session=secret-cookie',
+        authorization: 'Bearer secret-token',
+        'x-csrf-token': 'secret-csrf',
+        'content-disposition': 'attachment; filename="private.pdf"',
+        'x-custom-header': 'private-header',
+      },
+    });
+
+    expect(req).toMatchObject({
+      id: 'request-id-1234',
+      method: 'GET',
+      url: '/api/v1/cvs/123/pdf',
+      remoteAddress: '127.0.0.1',
+      headers: {
+        'x-request-id': 'request-id-1234',
+        'content-type': 'application/json',
+      },
+    });
+    expect(JSON.stringify(req)).not.toMatch(
+      /cookie|set-cookie|authorization|x-csrf-token|content-disposition|x-custom-header|private\.pdf|secret-/,
+    );
+
+    const res = serializeResponse({
+      statusCode: 200,
+      headers: {
+        'x-request-id': 'request-id-1234',
+        'content-type': 'application/pdf',
+        'content-length': '123',
+        'cache-control': 'no-store',
+        'set-cookie': 'session=secret-cookie',
+        'content-disposition': 'attachment; filename="private.pdf"',
+        'x-custom-header': 'private-header',
+      },
+    });
+
+    expect(res).toMatchObject({
+      statusCode: 200,
+      headers: {
+        'x-request-id': 'request-id-1234',
+        'content-type': 'application/pdf',
+        'cache-control': 'no-store',
+      },
+    });
+    expect(JSON.stringify(res)).not.toMatch(
+      /set-cookie|secret-cookie|content-disposition|private\.pdf|x-custom-header/,
+    );
   });
 
   it('redacts credentials and cookies from pino output', async () => {

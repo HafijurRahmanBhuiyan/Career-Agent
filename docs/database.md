@@ -1,6 +1,6 @@
 # Database and local infrastructure
 
-Phase 2 adds local PostgreSQL and Redis services, a Prisma foundation, and real readiness checks. It does **not** add authentication, sessions, queues, Redis-backed rate limiting, AI code, seed data or business modules.
+The database now includes authentication, the career profile, and snapshot-based CV storage alongside the original PostgreSQL and Redis foundation.
 
 ## Versions
 
@@ -59,6 +59,7 @@ The schema is `backend/prisma/schema.prisma`. It defines the following models:
   - `profile_skills` has a unique `(user_id, name_key)` index for case-insensitive de-duplication.
   - Every child table has an index on `(user_id, sort_order)`, which is the read order.
 - `Session` and `AuditLog` from Phase 3 remain unchanged.
+- `Cv` from Phase 5 stores one user's snapshot content in JSONB, with background, template, hidden sections, target job, and an optimistic version. Its index orders a user's CVs by most recently updated. Migration `20261205140000_add_cvs` adds checks for nonblank titles, positive versions, and object-valued content; user deletion cascades to CVs.
 
 Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraints live in the committed migration SQL and are asserted by integration tests. The profile migration adds:
 
@@ -66,6 +67,7 @@ Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prism
 - `CONSTRAINT "experiences_dates_ordered" CHECK ("end_month" IS NULL OR "start_month" IS NULL OR "end_month" >= "start_month")`
 
 Migrations are committed under `backend/prisma/migrations/`. See `docs/profile.md` for the API contract.
+See `docs/cv.md` for CV storage and PDF details.
 
 Generated Prisma Client code lives in `backend/src/generated/prisma/` and is gitignored. `postinstall` and `prebuild` run `prisma generate`, so `npm ci && npm run build` works on a clean checkout.
 

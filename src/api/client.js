@@ -86,3 +86,43 @@ export async function apiFetch(path, options = {}) {
   const { method, body, keepalive } = options;
   return request(path, { method, body, keepalive });
 }
+
+function parseContentDispositionFilename(value) {
+  if (typeof value !== 'string') return null;
+  const extended = /(?:^|;)\s*filename\*\s*=\s*UTF-8''([^;]*)/i.exec(value);
+  if (extended) {
+    try {
+      const filename = decodeURIComponent(extended[1].trim());
+      if (filename) return filename;
+    } catch {
+      // Use the quoted fallback if a malformed extended filename was also supplied.
+    }
+  }
+  const quoted = /(?:^|;)\s*filename\s*=\s*"([^"]*)"/i.exec(value);
+  return quoted?.[1] || null;
+}
+
+export async function apiDownload(path) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const headers = {};
+  let response;
+  try {
+    response = await fetch(`${API_BASE_PATH}${normalizedPath}`, {
+      method: 'GET', credentials: 'same-origin', headers,
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Network error', null);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const error = (payload && payload.error) || {};
+    if (response.status === 401 && !isUnauthorizedHandlerExcludedPath(normalizedPath)) {
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(response.status, error.code || 'REQUEST_FAILED', error.message || 'Request failed', error.requestId || null, error.details);
+  }
+  return {
+    blob: await response.blob(),
+    filename: parseContentDispositionFilename(response.headers?.get?.('content-disposition')),
+  };
+}

@@ -1,6 +1,6 @@
 # Career Agent architecture
 
-## Current state (Phase 2)
+## Current state (Phase 5)
 
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
@@ -12,7 +12,11 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
-- No authentication, sessions, queues, Redis-backed rate limiting or AI code yet.
+- Session-protected profile and CV APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. No AI code or job features are included.
+
+## Logging policy
+
+HTTP logs use a header whitelist. Request logs retain request ID, method, path and remote address, plus only user agent, origin, content type and content length headers; response logs retain status code and only request ID, content type, content length and cache control headers. The serializers omit query strings and request bodies. Cookies, CSRF tokens, filenames and user text are never logged. `backend/src/common/logging.spec.ts` tests the serializers and redaction paths, and the CV and auth e2e log tests check that real request logs exclude user text and credentials.
 
 ## Target architecture
 
