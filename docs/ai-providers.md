@@ -1,0 +1,77 @@
+# AI providers
+
+Phase 6 adds encrypted provider configuration and an internal routing layer. The HTTP API manages provider records, runs a fixed connection check, and reports token usage. It does not accept arbitrary prompts and has no generic model-generation endpoint.
+
+## Architecture
+
+`AiProviderConfigService` stores owner-scoped provider settings and encrypts API keys through `EncryptionService`. Keys and ciphertext are write-only: list and mutation responses expose only `hasKey` and the final four characters. Saving a provider re-encrypts an existing key if its key id is no longer current. Catalog defaults apply only when a provider is created; already saved providers keep their saved model until the user changes it.
+
+`AiService.generate(userId, input)` is the internal generation entry point for later features. It checks per-user request and rolling 24-hour token limits, selects enabled keyed providers by priority, and uses LangChain chat adapters for OpenAI-compatible APIs and Anthropic, plus the Gemini REST API. The adapters use the guarded outbound fetch and disable library retries where applicable. The router owns bounded attempts, per-request and total timeouts, fallback, and a per-provider circuit breaker (three consecutive failures open it for 60 seconds; one trial is allowed after that).
+
+Every provider attempt writes an `ai_usage_records` row with token counts (estimated from characters divided by four when the provider omits usage), latency, outcome, error code and request id. Prompts and responses are never persisted. Provider errors are reduced to internal codes before they reach logs or API responses.
+
+All outbound requests pass through the DNS and IP guard in `backend/src/modules/ai/net/`. It requires HTTPS except for explicitly enabled private development endpoints, rejects credentials, non-default ports and private/special-use addresses, pins the validated DNS address for the connection, disables redirects, sets timeouts, and caps response size. Built-in URLs are fixed; custom OpenAI-compatible URLs are checked both when saved and when called.
+
+The pinned DNS callback follows Node's lookup contract: `all: true` returns an address array, while the default form returns one address and family; a mismatched requested family returns `ENOTFOUND`. Provider errors retain up to five cause levels for safe mapping: transport failures map to `NETWORK`, abort/timeouts to `TIMEOUT`, and nested `AiProviderError` values keep their code.
+
+The only provider call exposed over HTTP is `POST /api/v1/ai/providers/:id/test`. It sends the fixed message “Reply with the single word OK.” to one selected provider, with a small token limit. No request DTO accepts prompt content.
+
+## Verified built-in catalog
+
+Endpoints and suggested model IDs were checked against official provider documentation on **2026-12-09**. Suggested IDs can be retired by their providers; users can enter another model id in the Providers page.
+
+| Provider | API base URL | Default model | Suggested models | Official documentation |
+| --- | --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-6.2-sol` | `gpt-6.2-astra`, `gpt-6-luna` | [Models](https://developers.openai.com/api/docs/models), [API reference](https://platform.openai.com/docs/api-reference) |
+| Anthropic | `https://api.anthropic.com` | `claude-sonnet-5` | `claude-opus-5`, `claude-haiku-4-5-20251001` | [Models and deprecations](https://docs.anthropic.com/en/docs/about-claude/model-deprecations), [SDK overview](https://platform.claude.com/docs/en/cli-sdks-libraries/overview) |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash` | `gemini-3.5-flash`, `gemini-3.7-flash` | [Models](https://ai.google.dev/gemini-api/docs/models) |
+| Groq | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | `openai/gpt-oss-20b`, `llama-3.3-70b-versatile` | [Models](https://console.groq.com/docs/models) |
+| Mistral | `https://api.mistral.ai/v1` | `mistral-small-latest` | `mistral-medium-latest`, `mistral-large-latest` | [Models](https://docs.mistral.ai/models), [migration guide](https://docs.mistral.ai/resources/migration-guides) |
+| Cerebras | `https://api.cerebras.ai/v1` | `qwen-3.8-27b` | `gpt-oss-120b`, `gemma-4-31b` | [API overview](https://inference-docs.cerebras.ai/), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), [model selection](https://inference-docs.cerebras.ai/models/choose-a-model) |
+
+Google's current [Gemini deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations) says `gemini-2.5-flash` API requests route to `gemini-3.5-flash-lite`, `gemini-3.5-flash` routes to `gemini-3.6-flash`, and `gemini-3.7-flash` routes to `gemini-3.8-flash`. The catalog keeps the requested model IDs as suggestions; confirm the behavior against the active model list for your account.
+
+The dependency versions installed for this phase are `@langchain/core` 1.5.2, `@langchain/openai` 1.8.6, `@langchain/anthropic` 1.6.7, `@langchain/google-genai` 2.3.8, and `undici` 8.14.1.
+
+Gemini requests use the `/v1beta` API path and send the API key in the `x-goog-api-key` header. Mistral large models may require a paid plan; a structured `tier_not_allowed` response is reported as “Model not on your plan.”
+
+## Provider error codes
+
+| Code | Meaning |
+| --- | --- |
+| `AUTH_FAILED` | Provider rejected credentials or access (401/403) |
+| `QUOTA_EXCEEDED` | Account has no usable credit or billing quota |
+| `MODEL_NOT_ALLOWED` | The selected model is not available on the account's plan |
+| `RATE_LIMITED` | Provider rate limit (429) |
+| `MODEL_NOT_FOUND` | Model is unavailable (404/model error) |
+| `BAD_REQUEST` | Provider rejected request parameters |
+| `PROVIDER_ERROR` | Provider server error (5xx) |
+| `TIMEOUT` | Provider request exceeded its timeout |
+| `NETWORK` | DNS or transport failure |
+| `BLOCKED_URL` | URL or redirect failed outbound safety checks |
+| `UNKNOWN` | Other provider failure |
+
+## Troubleshooting
+
+| Status label | Meaning | What to do |
+| --- | --- | --- |
+| Key rejected | Credentials or access were rejected | Check the key, account access, and selected provider |
+| No credit or quota | Provider reports exhausted credit or billing quota | Add credit, enable billing, or select another provider |
+| Model not on your plan | The model requires a different plan or permission | Choose a model included in your plan or upgrade the plan |
+| Rate limited | Request rate limit was reached | Wait for the limit to reset or reduce request frequency |
+| Model not found | The model ID is unavailable to this account | Choose a model from the provider's current model list |
+| Request rejected | The provider rejected request parameters | Review the model and request configuration |
+| Not reachable | Provider, network, or timeout failure | Check provider availability and network settings |
+| Blocked URL | The endpoint failed outbound URL safety checks | Use a permitted HTTPS endpoint or the local development setup below |
+
+## Local OpenAI-compatible router
+
+For local development only, set `AI_ALLOW_PRIVATE_BASE_URLS=true` and use `http://127.0.0.1:<port>/v1` as the custom base URL. Prefer `127.0.0.1` so an IPv4-only router is reached even when `localhost` resolves to IPv6 first. Private and HTTP endpoints are rejected in production; this setting cannot enable them there.
+
+Fallback continues for transient, model, credential, and URL failures. `BAD_REQUEST` advances once without marking the provider as misconfigured. When all candidates fail, the response is `AI_UNAVAILABLE` and contains only attempt error codes. Request and daily token caps return `AI_LIMIT_REACHED`; no configured provider returns `AI_NOT_CONFIGURED`.
+
+Provider defaults are suggestions; users can override the model per provider. Verify against the provider's model list. Provider error mapping uses structured status, code, type, and reason fields; it does not retain or log provider error text. DNS lookups are pinned to a validated address, and the connection lookup supports both Node's single-address and `all: true` callback contracts.
+
+## Verification
+
+`backend/src/modules/ai/ai.service.spec.ts` covers fallback, usage privacy and limits; the network guard and circuit breaker have focused unit suites. `backend/test/ai.e2e-spec.ts` exercises the real adapter and database when Docker and the test database are available. The Providers API adapter has Vitest coverage for mapping, write-only key handling and error notices.

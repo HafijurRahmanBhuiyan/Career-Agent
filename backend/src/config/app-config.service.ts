@@ -96,4 +96,36 @@ export class AppConfigService {
   get authRateLimitWindowMs(): number {
     return this.values.authRateLimitWindowMs;
   }
+
+  get encryptionKeys(): AppConfig['encryptionKeys'] {
+    return this.values.encryptionKeys;
+  }
+
+  get encryptionKeyId(): string {
+    return this.values.encryptionKeyId;
+  }
+
+  get aiRequestsPerMinute(): number {
+    return this.values.aiRequestsPerMinute;
+  }
+
+  get aiDailyTokenLimit(): number {
+    return this.values.aiDailyTokenLimit;
+  }
+
+  get aiRequestTimeoutMs(): number {
+    return this.values.aiRequestTimeoutMs;
+  }
+
+  get aiMaxAttempts(): number {
+    return this.values.aiMaxAttempts;
+  }
+
+  get aiTotalTimeoutMs(): number {
+    return this.values.aiTotalTimeoutMs;
+  }
+
+  get aiAllowPrivateBaseUrls(): boolean {
+    return this.values.aiAllowPrivateBaseUrls;
+  }
 }

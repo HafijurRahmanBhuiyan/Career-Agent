@@ -43,15 +43,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
         : resolveRequestId(request.headers['x-request-id']);
 
     const status = getStatusCode(exception);
-    const details = exception instanceof ApiValidationException ? exception.details : undefined;
     const apiError = exception instanceof ApiErrorException ? exception : undefined;
+    const details =
+      exception instanceof ApiValidationException ? exception.details : apiError?.details;
     const code = apiError?.code ?? statusToErrorCode(status, details !== undefined);
 
     const logContext = {
       requestId,
       statusCode: status,
       method: request.method,
-      path: request.url,
+      path: request.url.split('?')[0],
     };
 
     if (status >= 500) {

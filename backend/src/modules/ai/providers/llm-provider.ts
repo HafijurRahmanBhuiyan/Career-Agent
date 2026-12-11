@@ -1,0 +1,204 @@
+import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
+import { ChatAnthropic } from '@langchain/anthropic';
+import { ChatOpenAI } from '@langchain/openai';
+import { AiProviderKind } from '../../../generated/prisma/client';
+import { builtinProvider } from '../ai.catalog';
+import { AiNetworkService } from '../net/ai-network.service';
+import { AiProviderError, mapProviderError } from '../provider-error';
+
+export type LlmMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+export interface LlmGenerateInput {
+  messages: LlmMessage[];
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+  signal: AbortSignal;
+}
+
+export interface LlmGenerateResult {
+  text: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export interface LlmProvider {
+  generate(input: LlmGenerateInput): Promise<LlmGenerateResult>;
+}
+
+export interface ProviderConfigForCall {
+  id: string;
+  kind: AiProviderKind;
+  baseUrl: string | null;
+  model: string | null;
+}
+
+function toMessages(messages: LlmMessage[]): BaseMessage[] {
+  return messages.map((message) => {
+    if (message.role === 'system') return new SystemMessage(message.content);
+    if (message.role === 'assistant') return new AIMessage(message.content);
+    return new HumanMessage(message.content);
+  });
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) throw new AiProviderError('UNKNOWN');
+  return (content as unknown[]).reduce<string>((text, part) => {
+    if (typeof part !== 'object' || part === null || !('text' in part)) return text;
+    const partText = (part as { text?: unknown }).text;
+    return typeof partText === 'string' ? text + partText : text;
+  }, '');
+}
+
+function usage(result: {
+  usage_metadata?: unknown;
+  response_metadata?: unknown;
+}): Pick<LlmGenerateResult, 'inputTokens' | 'outputTokens'> {
+  const direct = result.usage_metadata as
+    { input_tokens?: unknown; output_tokens?: unknown } | undefined;
+  if (typeof direct?.input_tokens === 'number' && typeof direct.output_tokens === 'number') {
+    return { inputTokens: direct.input_tokens, outputTokens: direct.output_tokens };
+  }
+  const metadata = result.response_metadata as
+    { tokenUsage?: { promptTokens?: unknown; completionTokens?: unknown } } | undefined;
+  const prompt = metadata?.tokenUsage?.promptTokens;
+  const completion = metadata?.tokenUsage?.completionTokens;
+  return {
+    ...(typeof prompt === 'number' ? { inputTokens: prompt } : {}),
+    ...(typeof completion === 'number' ? { outputTokens: completion } : {}),
+  };
+}
+
+class OpenAICompatibleProvider implements LlmProvider {
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+    private readonly network: AiNetworkService,
+    private readonly defaultTemperature?: number,
+  ) {}
+
+  async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const model = new ChatOpenAI({
+      apiKey: this.apiKey,
+      model: input.model,
+      temperature: input.temperature ?? this.defaultTemperature ?? 0,
+      ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+      maxRetries: 0,
+      configuration: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
+    });
+    const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
+    return { text: resultText(result.content), ...usage(result) };
+  }
+}
+
+class AnthropicProvider implements LlmProvider {
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+    private readonly network: AiNetworkService,
+  ) {}
+
+  async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const model = new ChatAnthropic({
+      apiKey: this.apiKey,
+      model: input.model,
+      temperature: input.temperature ?? 0,
+      ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+      maxRetries: 0,
+      clientOptions: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
+    });
+    const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
+    return { text: resultText(result.content), ...usage(result) };
+  }
+}
+
+class GeminiProvider implements LlmProvider {
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string,
+    private readonly network: AiNetworkService,
+  ) {}
+
+  async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const url = new URL(
+      `models/${encodeURIComponent(input.model)}:generateContent`,
+      `${this.baseUrl.replace(/\/$/, '')}/`,
+    );
+    const messages = input.messages.filter((message) => message.role !== 'system');
+    const system = input.messages
+      .filter((message) => message.role === 'system')
+      .map((message) => message.content)
+      .join('\n');
+    const response = await this.network.fetch(url, {
+      method: 'POST',
+      signal: input.signal,
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
+      body: JSON.stringify({
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        contents: messages.map((message) => ({
+          role: message.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: message.content }],
+        })),
+        generationConfig: {
+          temperature: input.temperature ?? 0,
+          ...(input.maxTokens === undefined ? {} : { maxOutputTokens: input.maxTokens }),
+        },
+      }),
+    });
+    if (!response.ok) {
+      let structuredError: unknown;
+      try {
+        const payload = (await response.json()) as { error?: unknown };
+        structuredError = payload.error;
+      } catch {
+        structuredError = undefined;
+      }
+      throw new AiProviderError(
+        mapProviderError({ status: response.status, error: structuredError }),
+      );
+    }
+    const payload = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
+      usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown };
+    };
+    const text = (payload.candidates?.[0]?.content?.parts ?? []).reduce<string>(
+      (value, part) => value + (typeof part.text === 'string' ? part.text : ''),
+      '',
+    );
+    const usage = payload.usageMetadata;
+    return {
+      text,
+      ...(typeof usage?.promptTokenCount === 'number'
+        ? { inputTokens: usage.promptTokenCount }
+        : {}),
+      ...(typeof usage?.candidatesTokenCount === 'number'
+        ? { outputTokens: usage.candidatesTokenCount }
+        : {}),
+    };
+  }
+}
+
+export class LlmProviderFactory {
+  constructor(private readonly network: AiNetworkService) {}
+
+  create(provider: ProviderConfigForCall, apiKey: string): LlmProvider {
+    if (provider.kind === AiProviderKind.ANTHROPIC) {
+      return new AnthropicProvider(
+        apiKey,
+        provider.baseUrl ?? builtinProvider(AiProviderKind.ANTHROPIC)!.baseUrl,
+        this.network,
+      );
+    }
+    if (provider.kind === AiProviderKind.GOOGLE_GEMINI) {
+      return new GeminiProvider(
+        apiKey,
+        provider.baseUrl ?? builtinProvider(AiProviderKind.GOOGLE_GEMINI)!.baseUrl,
+        this.network,
+      );
+    }
+    const baseUrl = provider.baseUrl ?? builtinProvider(provider.kind)?.baseUrl;
+    if (baseUrl === undefined) throw new AiProviderError('BLOCKED_URL');
+    return new OpenAICompatibleProvider(apiKey, baseUrl, this.network);
+  }
+}

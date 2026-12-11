@@ -1,6 +1,6 @@
 # Database and local infrastructure
 
-The database now includes authentication, the career profile, and snapshot-based CV storage alongside the original PostgreSQL and Redis foundation.
+The database schema includes authentication, the career profile, snapshot-based CV storage, and Phase 6 AI provider configuration and usage alongside the original PostgreSQL and Redis foundation.
 
 ## Versions
 
@@ -60,6 +60,7 @@ The schema is `backend/prisma/schema.prisma`. It defines the following models:
   - Every child table has an index on `(user_id, sort_order)`, which is the read order.
 - `Session` and `AuditLog` from Phase 3 remain unchanged.
 - `Cv` from Phase 5 stores one user's snapshot content in JSONB, with background, template, hidden sections, target job, and an optimistic version. Its index orders a user's CVs by most recently updated. Migration `20261205140000_add_cvs` adds checks for nonblank titles, positive versions, and object-valued content; user deletion cascades to CVs.
+- Phase 6 adds `AiProviderConfig` for encrypted, user-owned provider settings and `AiUsageRecord` for token/latency/outcome metadata. Provider deletion sets a usage record's provider reference to null; user deletion cascades both tables. Usage rows never store prompts or responses. Migration `add_ai_providers` must add the partial unique index for one built-in kind per user, case-insensitive unique display names, and the documented name/version/custom-URL CHECK constraints. Prisma does not represent those partial/function indexes or CHECK constraints in the schema.
 
 Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraints live in the committed migration SQL and are asserted by integration tests. The profile migration adds:
 

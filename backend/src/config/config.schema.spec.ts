@@ -4,6 +4,8 @@ const LOCAL_ENV = {
   DATABASE_URL: 'postgresql://local_user:local_pass@127.0.0.1:5432/career_agent?schema=public',
   REDIS_URL: 'redis://:local_pass@127.0.0.1:6379',
   GOOGLE_CLIENT_ID: 'google-client-id-test',
+  ENCRYPTION_KEYS: JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') }),
+  ENCRYPTION_KEY_ID: 'test',
 };
 
 describe('loadConfig', () => {
@@ -32,6 +34,14 @@ describe('loadConfig', () => {
       nonceTtlSeconds: 300,
       authRateLimitMax: 10,
       authRateLimitWindowMs: 60_000,
+      encryptionKeys: { test: Buffer.alloc(32, 7).toString('base64') },
+      encryptionKeyId: 'test',
+      aiRequestsPerMinute: 20,
+      aiDailyTokenLimit: 300_000,
+      aiRequestTimeoutMs: 30_000,
+      aiMaxAttempts: 3,
+      aiTotalTimeoutMs: 60_000,
+      aiAllowPrivateBaseUrls: false,
     });
   });
 
@@ -137,6 +147,41 @@ describe('loadConfig', () => {
     const config = loadConfig({ ...LOCAL_ENV, COOKIE_SECURE: 'false' });
 
     expect(config.cookieSecure).toBe(false);
+  });
+
+  it('validates the encryption keyring and active key id without exposing key material', () => {
+    const secretMaterial = 'not-a-valid-encryption-key';
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, ENCRYPTION_KEYS: JSON.stringify({ test: secretMaterial }) }),
+    ).toThrow(/ENCRYPTION_KEYS/);
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, ENCRYPTION_KEYS: '{invalid-json-secretMaterial}' }),
+    ).toThrow(/ENCRYPTION_KEYS/);
+    expect(() => loadConfig({ ...LOCAL_ENV, ENCRYPTION_KEY_ID: 'missing' })).toThrow(
+      /ENCRYPTION_KEY_ID/,
+    );
+    try {
+      loadConfig({ ...LOCAL_ENV, ENCRYPTION_KEYS: JSON.stringify({ test: secretMaterial }) });
+    } catch (error) {
+      expect((error as Error).message).not.toContain(secretMaterial);
+    }
+  });
+
+  it('rejects private provider URLs in production and enforces AI setting ranges', () => {
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'https://career.example.com',
+        AI_ALLOW_PRIVATE_BASE_URLS: 'true',
+      }),
+    ).toThrow(/AI_ALLOW_PRIVATE_BASE_URLS/);
+    expect(() => loadConfig({ ...LOCAL_ENV, AI_REQUESTS_PER_MINUTE: '601' })).toThrow(
+      /AI_REQUESTS_PER_MINUTE/,
+    );
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, AI_REQUEST_TIMEOUT_MS: '30000', AI_TOTAL_TIMEOUT_MS: '20000' }),
+    ).toThrow(/AI_TOTAL_TIMEOUT_MS/);
   });
 
   it('requires DATABASE_URL and REDIS_URL', () => {

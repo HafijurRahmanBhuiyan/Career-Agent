@@ -7,6 +7,8 @@ export const REDACTED_LOG_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'req.headers["x-csrf-token"]',
+  'req.body.apiKey',
+  'body.apiKey',
   'res.headers["set-cookie"]',
   'res.headers["content-disposition"]',
 ] as const;

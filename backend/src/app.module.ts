@@ -7,6 +7,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { CvModule } from './modules/cv/cv.module';
+import { AiModule } from './modules/ai/ai.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 
@@ -26,6 +27,7 @@ import { RedisModule } from './redis/redis.module';
     HealthModule,
     ProfileModule,
     CvModule,
+    AiModule,
   ],
 })
 export class AppModule {}

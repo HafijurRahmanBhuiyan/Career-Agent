@@ -35,6 +35,13 @@ All `/api/v1/cvs` routes require a session and derive ownership exclusively from
 returns 404 for reads, writes, deletion, duplication, refresh, and PDF download.
 CV writes also require the Origin and CSRF checks.
 
+All `/api/v1/ai` routes also require a session and derive user ownership from
+`@CurrentUser()`. Provider configuration reads and writes are scoped to that user;
+foreign provider ids return 404. State-changing provider routes require Origin
+and CSRF checks. Provider API keys are accepted only on create/update and are
+write-only in responses. The provider test route accepts an empty body and sends
+only the server's fixed test message; there is no HTTP route for arbitrary prompts.
+
 ## Rules for future modules
 
 - Every route is protected by default; opt out explicitly with `@Public()` and justify it.

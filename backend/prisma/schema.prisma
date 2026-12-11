@@ -64,6 +64,22 @@ enum ProfileItemKind {
   PUBLICATION
 }
 
+enum AiProviderKind {
+  OPENAI
+  ANTHROPIC
+  GOOGLE_GEMINI
+  GROQ
+  MISTRAL
+  CEREBRAS
+  CUSTOM_OPENAI_COMPATIBLE
+}
+
+enum AiProviderStatus {
+  UNKNOWN
+  OK
+  ERROR
+}
+
 model User {
   id               String            @id @default(uuid(7)) @db.Uuid
   googleSub        String            @unique @map("google_sub")
@@ -86,6 +102,8 @@ model User {
   profileItems     ProfileItem[]
   profileSkills    ProfileSkill[]
   profileLanguages ProfileLanguage[]
+  aiProviderConfigs AiProviderConfig[]
+  aiUsageRecords    AiUsageRecord[]
 
   @@map("users")
 }
@@ -247,4 +265,50 @@ model Cv {
 
   @@index([userId, updatedAt(sort: Desc)])
   @@map("cvs")
+}
+
+model AiProviderConfig {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  userId          String             @map("user_id") @db.Uuid
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind            AiProviderKind
+  displayName     String             @map("display_name") @db.VarChar(80)
+  baseUrl         String?            @map("base_url") @db.VarChar(500)
+  model           String?            @db.VarChar(120)
+  apiKeyEnc       String?            @map("api_key_enc") @db.Text
+  keyLast4        String?            @map("key_last4") @db.VarChar(4)
+  enabled         Boolean            @default(true)
+  priority        Int
+  status          AiProviderStatus   @default(UNKNOWN)
+  lastErrorCode   String?            @map("last_error_code") @db.VarChar(40)
+  lastCheckedAt   DateTime?          @map("last_checked_at") @db.Timestamptz(3)
+  version         Int                @default(1)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  usageRecords    AiUsageRecord[]
+
+  @@index([userId, priority])
+  @@map("ai_provider_configs")
+}
+
+model AiUsageRecord {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  userId           String            @map("user_id") @db.Uuid
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerConfigId String?           @map("provider_config_id") @db.Uuid
+  providerConfig   AiProviderConfig? @relation(fields: [providerConfigId], references: [id], onDelete: SetNull)
+  providerKind     AiProviderKind    @map("provider_kind")
+  model            String            @db.VarChar(120)
+  feature          String            @db.VarChar(40)
+  inputTokens      Int               @map("input_tokens")
+  outputTokens     Int               @map("output_tokens")
+  tokensEstimated  Boolean           @map("tokens_estimated")
+  latencyMs        Int               @map("latency_ms")
+  success          Boolean
+  errorCode        String?           @map("error_code") @db.VarChar(40)
+  requestId        String?           @map("request_id") @db.VarChar(64)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("ai_usage_records")
 }

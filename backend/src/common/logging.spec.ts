@@ -18,11 +18,13 @@ describe('createPinoHttpOptions', () => {
   });
   const options = createPinoHttpOptions(config);
 
-  it('configures redaction for credentials and cookies', () => {
+  it('configures redaction for credentials, cookies and provider keys', () => {
     expect(REDACTED_LOG_PATHS).toEqual([
       'req.headers.authorization',
       'req.headers.cookie',
       'req.headers["x-csrf-token"]',
+      'req.body.apiKey',
+      'body.apiKey',
       'res.headers["set-cookie"]',
       'res.headers["content-disposition"]',
     ]);

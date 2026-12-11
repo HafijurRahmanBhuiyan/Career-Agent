@@ -1,0 +1,393 @@
+import { AiProviderKind, AiProviderStatus } from '../../generated/prisma/client';
+import { Logger } from '@nestjs/common';
+import { ApiErrorException } from '../../common/api-error.exception';
+import { FixedWindowLimiter } from '../../common/fixed-window-limiter';
+import { AiService } from './ai.service';
+import { AiProviderError } from './provider-error';
+
+const userId = 'user-1';
+const input = { feature: 'unit-test', messages: [{ role: 'user' as const, content: 'hello' }] };
+
+function makeService(
+  options: {
+    providers?: Array<Record<string, unknown>>;
+    generate?: (
+      id: string,
+      signal?: AbortSignal,
+    ) => Promise<{ text: string; inputTokens?: number; outputTokens?: number }>;
+    requestLimit?: number;
+    dailyTokens?: number;
+    maxAttempts?: number;
+    requestTimeoutMs?: number;
+    totalTimeoutMs?: number;
+  } = {},
+) {
+  const configured = options.providers ?? [
+    {
+      id: 'provider-a',
+      userId,
+      kind: AiProviderKind.OPENAI,
+      model: 'gpt-test',
+      baseUrl: null,
+      apiKeyEnc: 'ciphertext',
+      priority: 0,
+      enabled: true,
+    },
+  ];
+  const updates: Array<Record<string, unknown>> = [];
+  const usageRows: Array<Record<string, unknown>> = [];
+  const prisma = {
+    aiProviderConfig: {
+      findMany: jest.fn().mockResolvedValue(configured),
+      update: jest.fn((args: Record<string, unknown>) => {
+        updates.push(args);
+        return Promise.resolve(args);
+      }),
+    },
+    aiUsageRecord: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { inputTokens: 0, outputTokens: 0 } }),
+      create: jest.fn((args: { data: Record<string, unknown> }) => {
+        usageRows.push(args.data);
+        return Promise.resolve({});
+      }),
+    },
+  };
+  const encryption = { decrypt: jest.fn().mockReturnValue('secret-key') };
+  const factory = {
+    create: jest.fn((provider: { id: string }) => ({
+      generate: (input: { signal: AbortSignal }) =>
+        options.generate
+          ? options.generate(provider.id, input.signal)
+          : Promise.resolve({ text: 'answer', inputTokens: 3, outputTokens: 2 }),
+    })),
+  };
+  const config = {
+    config: {
+      aiRequestsPerMinute: options.requestLimit ?? 20,
+      aiDailyTokenLimit: options.dailyTokens ?? 300_000,
+      aiRequestTimeoutMs: options.requestTimeoutMs ?? 30_000,
+      aiMaxAttempts: options.maxAttempts ?? 3,
+      aiTotalTimeoutMs: options.totalTimeoutMs ?? 60_000,
+    },
+  };
+  const service = new AiService(
+    prisma as never,
+    new FixedWindowLimiter(),
+    encryption as never,
+    factory as never,
+    config as never,
+  );
+  return { service, updates, usageRows, prisma, encryption, factory };
+}
+
+describe('AiService', () => {
+  it('tries enabled keyed providers in priority order, falls through, and writes one content-free usage row per attempt', async () => {
+    const { service, updates, usageRows, factory, prisma } = makeService({
+      providers: [
+        {
+          id: 'first',
+          userId,
+          kind: AiProviderKind.OPENAI,
+          model: 'first-model',
+          baseUrl: null,
+          apiKeyEnc: 'ciphertext-1',
+          priority: 0,
+          enabled: true,
+        },
+        {
+          id: 'second',
+          userId,
+          kind: AiProviderKind.GROQ,
+          model: 'second-model',
+          baseUrl: null,
+          apiKeyEnc: 'ciphertext-2',
+          priority: 1,
+          enabled: true,
+        },
+      ],
+      generate: (id) =>
+        id === 'first'
+          ? Promise.reject(new AiProviderError('RATE_LIMITED'))
+          : Promise.resolve({ text: 'answer', inputTokens: 4, outputTokens: 2 }),
+    });
+
+    await expect(service.generate(userId, input)).resolves.toEqual({
+      text: 'answer',
+      inputTokens: 4,
+      outputTokens: 2,
+    });
+    expect(factory.create.mock.calls.map(([provider]) => provider.id)).toEqual(['first', 'second']);
+    expect(prisma.aiProviderConfig.findMany).toHaveBeenCalledWith({
+      where: { userId, enabled: true, apiKeyEnc: { not: null } },
+      orderBy: [{ priority: 'asc' }, { id: 'asc' }],
+    });
+    expect(updates[0]).toMatchObject({
+      data: { status: AiProviderStatus.ERROR, lastErrorCode: 'RATE_LIMITED' },
+    });
+    expect(updates[1]).toMatchObject({
+      data: { status: AiProviderStatus.OK, lastErrorCode: null },
+    });
+    expect(usageRows).toHaveLength(2);
+    expect(usageRows.map((row) => row.errorCode)).toEqual(['RATE_LIMITED', null]);
+    expect(JSON.stringify(usageRows)).not.toMatch(/hello|answer|secret-key|ciphertext/);
+  });
+
+  it('returns AI_UNAVAILABLE with provider codes only when all candidates fail', async () => {
+    const { service } = makeService({
+      generate: () => Promise.reject(new Error('raw provider response contains private details')),
+    });
+    let caught: unknown;
+    try {
+      await service.generate(userId, input);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiErrorException);
+    expect(caught).toMatchObject({ code: 'AI_UNAVAILABLE' });
+    expect(JSON.stringify((caught as ApiErrorException).details)).toContain('UNKNOWN');
+    expect(JSON.stringify(caught)).not.toContain('private details');
+
+    const authFailure = makeService({
+      generate: () => Promise.reject(new AiProviderError('AUTH_FAILED')),
+    });
+    await expect(authFailure.service.generate(userId, input)).rejects.toMatchObject({
+      code: 'AI_UNAVAILABLE',
+    });
+    expect(authFailure.updates[0]).toMatchObject({
+      data: { status: AiProviderStatus.ERROR, lastErrorCode: 'AUTH_FAILED' },
+    });
+  });
+
+  it('records quota failures and falls through while marking the exhausted provider ERROR', async () => {
+    const providers = ['quota', 'backup'].map((id, priority) => ({
+      id,
+      userId,
+      kind: AiProviderKind.OPENAI,
+      model: `${id}-model`,
+      baseUrl: null,
+      apiKeyEnc: `ciphertext-${id}`,
+      priority,
+      enabled: true,
+    }));
+    const { service, updates, usageRows, factory } = makeService({
+      providers,
+      generate: (id) =>
+        id === 'quota'
+          ? Promise.reject(new AiProviderError('QUOTA_EXCEEDED'))
+          : Promise.resolve({ text: 'backup answer', inputTokens: 2, outputTokens: 1 }),
+    });
+
+    await expect(service.generate(userId, input)).resolves.toMatchObject({ text: 'backup answer' });
+    expect(factory.create.mock.calls.map(([provider]) => provider.id)).toEqual(['quota', 'backup']);
+    expect(updates[0]).toMatchObject({
+      data: { status: AiProviderStatus.ERROR, lastErrorCode: 'QUOTA_EXCEEDED' },
+    });
+    expect(usageRows.map(({ success, errorCode }) => ({ success, errorCode }))).toEqual([
+      { success: false, errorCode: 'QUOTA_EXCEEDED' },
+      { success: true, errorCode: null },
+    ]);
+  });
+
+  it('records model plan failures and falls through while marking the provider ERROR', async () => {
+    const providers = ['restricted', 'backup'].map((id, priority) => ({
+      id,
+      userId,
+      kind: AiProviderKind.MISTRAL,
+      model: `${id}-model`,
+      baseUrl: null,
+      apiKeyEnc: `ciphertext-${id}`,
+      priority,
+      enabled: true,
+    }));
+    const { service, updates, usageRows, factory } = makeService({
+      providers,
+      generate: (id) =>
+        id === 'restricted'
+          ? Promise.reject(new AiProviderError('MODEL_NOT_ALLOWED'))
+          : Promise.resolve({ text: 'backup answer', inputTokens: 2, outputTokens: 1 }),
+    });
+
+    await expect(service.generate(userId, input)).resolves.toMatchObject({ text: 'backup answer' });
+    expect(factory.create.mock.calls.map(([provider]) => provider.id)).toEqual([
+      'restricted',
+      'backup',
+    ]);
+    expect(updates[0]).toMatchObject({
+      data: { status: AiProviderStatus.ERROR, lastErrorCode: 'MODEL_NOT_ALLOWED' },
+    });
+    expect(usageRows.map(({ success, errorCode }) => ({ success, errorCode }))).toEqual([
+      { success: false, errorCode: 'MODEL_NOT_ALLOWED' },
+      { success: true, errorCode: null },
+    ]);
+  });
+
+  it('logs structured provider diagnostics without logging API keys or provider messages', async () => {
+    const hiddenKeyText = 'test-api-key-must-not-be-logged';
+    const cause = Object.assign(new Error(`socket failed with ${hiddenKeyText}`), {
+      code: 'ECONNREFUSED',
+    });
+    const { service } = makeService({
+      generate: () => Promise.reject(new Error(`provider failure ${hiddenKeyText}`, { cause })),
+    });
+    const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await expect(
+        service.generate(userId, { ...input, requestId: 'request-provider-failure' }),
+      ).rejects.toMatchObject({ code: 'AI_UNAVAILABLE' });
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls[0]?.[0]).toEqual({
+        providerKind: AiProviderKind.OPENAI,
+        errorCode: 'NETWORK',
+        causeName: 'Error',
+        causeCode: 'ECONNREFUSED',
+        requestId: 'request-provider-failure',
+      });
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it('returns a provider result when successful usage bookkeeping fails without trying a fallback', async () => {
+    const providers = ['first', 'second'].map((id, priority) => ({
+      id,
+      userId,
+      kind: AiProviderKind.OPENAI,
+      model: `${id}-model`,
+      baseUrl: null,
+      apiKeyEnc: `ciphertext-${id}`,
+      priority,
+      enabled: true,
+    }));
+    const { service, factory, prisma } = makeService({ providers });
+    prisma.aiUsageRecord.create.mockRejectedValue(new Error('private db failure details'));
+    const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await expect(
+        service.generate(userId, { ...input, requestId: 'request-123' }),
+      ).resolves.toEqual({ text: 'answer', inputTokens: 3, outputTokens: 2 });
+      expect(factory.create).toHaveBeenCalledTimes(1);
+      expect(prisma.aiProviderConfig.update).toHaveBeenCalledTimes(1);
+      expect(warning).toHaveBeenCalledWith('AI success bookkeeping failed requestId=request-123');
+      expect(warning.mock.calls.flat().join(' ')).not.toContain('private db failure details');
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it.each(['PROVIDER_ERROR', 'TIMEOUT', 'NETWORK'] as const)(
+    'falls through after %s provider failures',
+    async (failureCode) => {
+      const providers = ['first', 'second'].map((id, priority) => ({
+        id,
+        userId,
+        kind: AiProviderKind.OPENAI,
+        model: `${id}-model`,
+        baseUrl: null,
+        apiKeyEnc: `ciphertext-${id}`,
+        priority,
+        enabled: true,
+      }));
+      const { service, usageRows } = makeService({
+        providers,
+        generate: (id) =>
+          id === 'first'
+            ? Promise.reject(new AiProviderError(failureCode))
+            : Promise.resolve({ text: 'answer' }),
+      });
+      await expect(service.generate(userId, input)).resolves.toMatchObject({ text: 'answer' });
+      expect(usageRows.map((row) => row.errorCode)).toEqual([failureCode, null]);
+    },
+  );
+
+  it('enforces per-minute and daily token limits before calling a provider', async () => {
+    const perMinute = makeService({ requestLimit: 1 });
+    await perMinute.service.generate(userId, input);
+    await expect(perMinute.service.generate(userId, input)).rejects.toMatchObject({
+      code: 'AI_LIMIT_REACHED',
+      status: 429,
+    });
+    expect(perMinute.factory.create).toHaveBeenCalledTimes(1);
+
+    const daily = makeService({ dailyTokens: 1000 });
+    daily.prisma.aiUsageRecord.aggregate.mockResolvedValue({
+      _sum: { inputTokens: 700, outputTokens: 300 },
+    });
+    await expect(daily.service.generate(userId, input)).rejects.toMatchObject({
+      code: 'AI_LIMIT_REACHED',
+      status: 429,
+    });
+    expect(daily.factory.create).not.toHaveBeenCalled();
+  });
+
+  it('does not count failed provider attempts toward the daily token limit', async () => {
+    let calls = 0;
+    const daily = makeService({
+      dailyTokens: 1,
+      generate: () => {
+        calls += 1;
+        return calls === 1
+          ? Promise.reject(new AiProviderError('RATE_LIMITED'))
+          : Promise.resolve({ text: 'answer', inputTokens: 1, outputTokens: 1 });
+      },
+    });
+    daily.prisma.aiUsageRecord.aggregate.mockImplementation(
+      (args: { where: { success?: boolean } }) => {
+        const includedRows = daily.usageRows.filter(
+          (row) => args.where.success === undefined || row.success === args.where.success,
+        );
+        return Promise.resolve({
+          _sum: {
+            inputTokens: includedRows.reduce((sum, row) => sum + Number(row.inputTokens), 0),
+            outputTokens: includedRows.reduce((sum, row) => sum + Number(row.outputTokens), 0),
+          },
+        });
+      },
+    );
+
+    await expect(daily.service.generate(userId, input)).rejects.toMatchObject({
+      code: 'AI_UNAVAILABLE',
+    });
+    expect(daily.usageRows[0]).toMatchObject({ success: false });
+    await expect(daily.service.generate(userId, input)).resolves.toMatchObject({ text: 'answer' });
+    expect(daily.usageRows.map((row) => row.success)).toEqual([false, true]);
+  });
+
+  it('respects the attempt cap and aborts a provider that exceeds the total timeout', async () => {
+    const providers = ['a', 'b', 'c'].map((id, priority) => ({
+      id,
+      userId,
+      kind: AiProviderKind.OPENAI,
+      model: `${id}-model`,
+      baseUrl: null,
+      apiKeyEnc: `ciphertext-${id}`,
+      priority,
+      enabled: true,
+    }));
+    const capped = makeService({
+      providers,
+      maxAttempts: 2,
+      generate: () => Promise.reject(new AiProviderError('RATE_LIMITED')),
+    });
+    await expect(capped.service.generate(userId, input)).rejects.toMatchObject({
+      code: 'AI_UNAVAILABLE',
+    });
+    expect(capped.usageRows).toHaveLength(2);
+
+    const timed = makeService({
+      requestTimeoutMs: 1000,
+      totalTimeoutMs: 5,
+      generate: () => new Promise(() => undefined),
+    });
+    let caught: unknown;
+    try {
+      await timed.service.generate(userId, input);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: 'AI_UNAVAILABLE' });
+    expect(JSON.stringify((caught as ApiErrorException).details)).toContain('TIMEOUT');
+    expect(timed.usageRows).toHaveLength(1);
+  });
+});

@@ -44,18 +44,57 @@ export async function createTestApp(
   overrides: Record<string, string | undefined> = {},
   module: Type<unknown> = TestAppModule,
 ): Promise<TestApplication> {
-  const config = loadConfig({
-    ...process.env,
+  const effectiveOverrides = {
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     ...overrides,
-  });
+  };
+  const previousValues = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(effectiveOverrides)) {
+    previousValues.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
 
-  const app = await createApplication(config, module);
-  await app.init();
-  await app.getHttpAdapter().getInstance().ready();
+  let restored = false;
+  const restoreEnvironment = () => {
+    if (restored) return;
+    restored = true;
+    for (const [key, value] of previousValues) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
 
-  return { app, config };
+  try {
+    const config = loadConfig(process.env);
+    const app = await createApplication(config, module);
+    try {
+      await app.init();
+      await app.getHttpAdapter().getInstance().ready();
+    } catch (error) {
+      try {
+        await app.close();
+      } finally {
+        restoreEnvironment();
+      }
+      throw error;
+    }
+
+    const close = app.close.bind(app);
+    app.close = async () => {
+      try {
+        await close();
+      } finally {
+        restoreEnvironment();
+      }
+    };
+
+    return { app, config };
+  } catch (error) {
+    restoreEnvironment();
+    throw error;
+  }
 }
 
 export async function resetAuthDatabase(prisma: PrismaService): Promise<void> {

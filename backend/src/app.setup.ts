@@ -17,6 +17,7 @@ import { validationExceptionFactory } from './common/validation';
 
 const HEALTH_PATHS = new Set(['/api/v1/health/live', '/api/v1/health/ready']);
 const AUTH_PATH_PREFIX = '/api/v1/auth/';
+const AI_PATH_PREFIX = '/api/v1/ai/';
 
 export function createFastifyAdapter(config: AppConfig): FastifyAdapter {
   return new FastifyAdapter({
@@ -96,7 +97,7 @@ export async function configureApp(app: NestFastifyApplication, config: AppConfi
 
   instance.addHook('onSend', async (request, reply, payload) => {
     const [requestPath = ''] = request.url.split('?');
-    if (requestPath.startsWith(AUTH_PATH_PREFIX)) {
+    if (requestPath.startsWith(AUTH_PATH_PREFIX) || requestPath.startsWith(AI_PATH_PREFIX)) {
       reply.header('cache-control', 'no-store');
     }
 

@@ -4,6 +4,7 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 const NODE_ENVS = ['development', 'test', 'production'] as const;
 const POSTGRES_PROTOCOLS = ['postgresql:', 'postgres:'] as const;
 const REDIS_PROTOCOLS = ['redis:', 'rediss:'] as const;
+const ENCRYPTION_KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const SENSITIVE_ENV_KEYS = [
   'DATABASE_URL',
   'TEST_DATABASE_URL',
@@ -84,8 +85,66 @@ const rawEnvSchema = z
     NONCE_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1).default(60_000),
+    ENCRYPTION_KEYS: z.preprocess(
+      (value) => {
+        if (typeof value !== 'string') return value;
+        try {
+          return JSON.parse(value) as unknown;
+        } catch {
+          return undefined;
+        }
+      },
+      z
+        .record(
+          z.string().regex(ENCRYPTION_KEY_ID_PATTERN),
+          z
+            .string()
+            .regex(/^(?:[A-Za-z0-9+/]{4}){10}[A-Za-z0-9+/]{3}=$/)
+            .refine((value) => Buffer.from(value, 'base64').byteLength === 32, {
+              message: 'must decode to exactly 32 bytes',
+            }),
+        )
+        .refine((value) => Object.keys(value).length > 0, {
+          message: 'must contain at least one encryption key',
+        }),
+    ),
+    ENCRYPTION_KEY_ID: z.string().regex(ENCRYPTION_KEY_ID_PATTERN),
+    AI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
+    AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(100_000_000).default(300_000),
+    AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
+    AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
+    AI_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+    AI_ALLOW_PRIVATE_BASE_URLS: booleanWithDefault(false),
   })
   .superRefine((env, ctx) => {
+    if (
+      env.ENCRYPTION_KEYS === undefined ||
+      env.ENCRYPTION_KEY_ID === undefined ||
+      !(env.ENCRYPTION_KEY_ID in env.ENCRYPTION_KEYS)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ENCRYPTION_KEY_ID'],
+        message: 'must refer to an id in ENCRYPTION_KEYS',
+      });
+    }
+
+    if (env.AI_TOTAL_TIMEOUT_MS < env.AI_REQUEST_TIMEOUT_MS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_TOTAL_TIMEOUT_MS'],
+        message: 'must be at least AI_REQUEST_TIMEOUT_MS',
+      });
+    }
+
+    if (env.NODE_ENV === 'production' && env.AI_ALLOW_PRIVATE_BASE_URLS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_ALLOW_PRIVATE_BASE_URLS'],
+        message: 'must be false in production',
+      });
+    }
+
     if (env.SESSION_IDLE_TTL_DAYS > env.SESSION_ABSOLUTE_TTL_DAYS) {
       ctx.addIssue({
         code: 'custom',
@@ -162,6 +221,14 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   nonceTtlSeconds: env.NONCE_TTL_SECONDS,
   authRateLimitMax: env.AUTH_RATE_LIMIT_MAX,
   authRateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
+  encryptionKeys: env.ENCRYPTION_KEYS,
+  encryptionKeyId: env.ENCRYPTION_KEY_ID,
+  aiRequestsPerMinute: env.AI_REQUESTS_PER_MINUTE,
+  aiDailyTokenLimit: env.AI_DAILY_TOKEN_LIMIT,
+  aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+  aiMaxAttempts: env.AI_MAX_ATTEMPTS,
+  aiTotalTimeoutMs: env.AI_TOTAL_TIMEOUT_MS,
+  aiAllowPrivateBaseUrls: env.AI_ALLOW_PRIVATE_BASE_URLS,
 }));
 
 export type AppConfig = z.infer<typeof envSchema>;

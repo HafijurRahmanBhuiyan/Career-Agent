@@ -1,6 +1,6 @@
 # Career Agent architecture
 
-## Current state (Phase 5)
+## Current state (Phase 6)
 
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
@@ -12,11 +12,15 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
-- Session-protected profile and CV APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. No AI code or job features are included.
+- Session-protected profile, CV and AI provider APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint.
 
 ## Logging policy
 
 HTTP logs use a header whitelist. Request logs retain request ID, method, path and remote address, plus only user agent, origin, content type and content length headers; response logs retain status code and only request ID, content type, content length and cache control headers. The serializers omit query strings and request bodies. Cookies, CSRF tokens, filenames and user text are never logged. `backend/src/common/logging.spec.ts` tests the serializers and redaction paths, and the CV and auth e2e log tests check that real request logs exclude user text and credentials.
+
+## AI providers
+
+Provider API keys are encrypted with AES-256-GCM and row-bound authenticated data. The internal AI service owns limits, bounded retries, fallback and a per-provider circuit breaker. Outbound HTTP validates DNS answers and pins the selected public address. Only the fixed provider test request is available over HTTP; generation remains an internal service call. See [AI providers](ai-providers.md) and [secret storage](secrets.md).
 
 ## Target architecture
 
@@ -43,7 +47,7 @@ Google sign-in will be verified on the server (signature, `aud`, `iss`, `exp`, `
 
 See `docs/database.md` for versions, migration conventions and local service commands.
 
-### AI provider routing (later phase)
+### AI orchestration (later phase)
 
 An AI layer will route prompts across free or low-cost providers (OpenAI, Gemini, Claude, Groq, Mistral, Cerebras and OpenAI-compatible endpoints) with fallback and per-provider budgets. LangGraph will orchestrate the career assistant and retrieval over the user's career profile and documents.
 
@@ -63,5 +67,7 @@ The initial setup is a single API process with in-memory rate limiting and local
 The target of supporting 10 million concurrent users is a long-term product goal. It is **not** a property of this initial setup. Reaching it would require major future infrastructure, extensive profiling and load testing, and is outside the scope of the modular monolith foundation described here.
 
 ## Budget
+
+E2E `createTestApp` overrides are applied to `process.env` before app creation because `AppConfigService` reads configuration directly from the environment.
 
 The stack is chosen to run locally at zero cost using open-source tools. Managed services, paid AI quotas and production-scale infrastructure are out of scope for the initial phases.
