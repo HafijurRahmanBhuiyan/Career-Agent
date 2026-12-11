@@ -108,6 +108,7 @@ describe('provider adapters against local provider-shaped endpoints', () => {
         error: { status: 'NOT_FOUND' },
       }),
     ).toBe('MODEL_NOT_FOUND');
+    expect(await callLocalProvider(AiProviderKind.GOOGLE_GEMINI, 404, {})).toBe('PROVIDER_ERROR');
     expect(
       await callLocalProvider(AiProviderKind.GOOGLE_GEMINI, 429, {
         error: { status: 'RESOURCE_EXHAUSTED' },
@@ -124,44 +125,74 @@ describe('provider adapters against local provider-shaped endpoints', () => {
     ).toBe('MODEL_NOT_ALLOWED');
   });
 
-  it('parses a successful Gemini response and token usage', async () => {
-    const request = {
-      path: undefined as string | undefined,
-      apiKey: undefined as string | undefined,
-    };
-    await withLocalResponse(
-      200,
-      {
-        candidates: [{ content: { parts: [{ text: 'Gemini answer' }] } }],
-        usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 3 },
-      },
-      async (baseUrl) => {
-        const provider = localFactory().create(
-          {
-            id: 'gemini',
-            kind: AiProviderKind.GOOGLE_GEMINI,
-            baseUrl: `${baseUrl}/v1beta`,
-            model: null,
-          },
-          'test-key',
-        );
-        await expect(
-          provider.generate({ ...callInput(), model: 'test model/part' }),
-        ).resolves.toEqual({
-          text: 'Gemini answer',
-          inputTokens: 7,
-          outputTokens: 3,
-        });
-      },
-      (incoming) => {
-        request.path = incoming.url;
-        const apiKey = incoming.headers['x-goog-api-key'];
-        request.apiKey = typeof apiKey === 'string' ? apiKey : undefined;
-      },
-    );
-    expect(request.path).toBe('/v1beta/models/test%20model%2Fpart:generateContent');
-    expect(request.apiKey).toBe('test-key');
-    expect(request.path).not.toContain('key=');
+  it('maps Mistral API-budget 402 responses to QUOTA_EXCEEDED', async () => {
+    expect(
+      await callLocalProvider(AiProviderKind.MISTRAL, 402, {
+        type: 'billing_no_api_budget_configured',
+        code: '2314',
+      }),
+    ).toBe('QUOTA_EXCEEDED');
+  });
+
+  it.each(['gemini-3.5-flash', 'models/gemini-3.5-flash', '  models/gemini-3.5-flash  '])(
+    'normalizes Gemini model %s, sends the v1beta path and parses token usage',
+    async (model) => {
+      const request = {
+        path: undefined as string | undefined,
+        apiKey: undefined as string | undefined,
+      };
+      await withLocalResponse(
+        200,
+        {
+          candidates: [{ content: { parts: [{ text: 'Gemini answer' }] } }],
+          usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 3 },
+        },
+        async (baseUrl) => {
+          const provider = localFactory().create(
+            {
+              id: 'gemini',
+              kind: AiProviderKind.GOOGLE_GEMINI,
+              baseUrl: `${baseUrl}/v1beta`,
+              model: null,
+            },
+            'test-key',
+          );
+          await expect(provider.generate({ ...callInput(), model })).resolves.toEqual({
+            text: 'Gemini answer',
+            inputTokens: 7,
+            outputTokens: 3,
+          });
+        },
+        (incoming) => {
+          request.path = incoming.url;
+          const apiKey = incoming.headers['x-goog-api-key'];
+          request.apiKey = typeof apiKey === 'string' ? apiKey : undefined;
+        },
+      );
+      expect(request.path).toBe('/v1beta/models/gemini-3.5-flash:generateContent');
+      expect(request.apiKey).toBe('test-key');
+      expect(request.path).not.toContain('key=');
+      expect(request.path).not.toContain('models/models');
+    },
+  );
+
+  it('carries Gemini HTTP and Google status on mapped provider errors', async () => {
+    await withLocalResponse(404, { error: { status: 'NOT_FOUND' } }, async (baseUrl) => {
+      const provider = localFactory().create(
+        {
+          id: 'gemini',
+          kind: AiProviderKind.GOOGLE_GEMINI,
+          baseUrl: `${baseUrl}/v1beta`,
+          model: null,
+        },
+        'test-key',
+      );
+      await expect(provider.generate(callInput())).rejects.toMatchObject({
+        code: 'MODEL_NOT_FOUND',
+        httpStatus: 404,
+        providerStatus: 'NOT_FOUND',
+      });
+    });
   });
 });
 

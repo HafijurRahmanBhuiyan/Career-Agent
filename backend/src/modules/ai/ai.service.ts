@@ -333,7 +333,15 @@ export class AiService {
     error: unknown,
     requestId: string | null,
   ): void {
-    const { causeName, causeCode } = providerFailureCause(error);
-    this.logger.warn({ providerKind, errorCode, causeName, causeCode, requestId });
+    const { causeName, causeCode, httpStatus, providerStatus } = providerFailureCause(error);
+    this.logger.warn({
+      providerKind,
+      errorCode,
+      causeName,
+      causeCode,
+      httpStatus,
+      providerStatus,
+      requestId,
+    });
   }
 }

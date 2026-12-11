@@ -3,6 +3,7 @@ import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatOpenAI } from '@langchain/openai';
 import { AiProviderKind } from '../../../generated/prisma/client';
 import { builtinProvider } from '../ai.catalog';
+import { normalizeAiModel } from '../ai-model';
 import { AiNetworkService } from '../net/ai-network.service';
 import { AiProviderError, mapProviderError } from '../provider-error';
 
@@ -121,8 +122,9 @@ class GeminiProvider implements LlmProvider {
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const model = normalizeAiModel(input.model);
     const url = new URL(
-      `models/${encodeURIComponent(input.model)}:generateContent`,
+      `models/${encodeURIComponent(model)}:generateContent`,
       `${this.baseUrl.replace(/\/$/, '')}/`,
     );
     const messages = input.messages.filter((message) => message.role !== 'system');
@@ -154,9 +156,23 @@ class GeminiProvider implements LlmProvider {
       } catch {
         structuredError = undefined;
       }
-      throw new AiProviderError(
-        mapProviderError({ status: response.status, error: structuredError }),
-      );
+      const providerStatus =
+        typeof structuredError === 'object' &&
+        structuredError !== null &&
+        'status' in structuredError &&
+        typeof structuredError.status === 'string'
+          ? structuredError.status
+          : null;
+      const mappedCode =
+        response.status === 404
+          ? providerStatus === 'NOT_FOUND'
+            ? 'MODEL_NOT_FOUND'
+            : 'PROVIDER_ERROR'
+          : mapProviderError({ status: response.status, error: structuredError });
+      throw new AiProviderError(mappedCode, undefined, {
+        httpStatus: response.status,
+        providerStatus,
+      });
     }
     const payload = (await response.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;

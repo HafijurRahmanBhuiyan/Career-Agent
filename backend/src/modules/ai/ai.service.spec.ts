@@ -222,12 +222,19 @@ describe('AiService', () => {
   });
 
   it('logs structured provider diagnostics without logging API keys or provider messages', async () => {
-    const hiddenKeyText = 'test-api-key-must-not-be-logged';
-    const cause = Object.assign(new Error(`socket failed with ${hiddenKeyText}`), {
-      code: 'ECONNREFUSED',
+    const hiddenKeyText = 'private-key-marker';
+    const cause = Object.assign(
+      new Error(`provider error text at https://provider.test/path?key=${hiddenKeyText}`),
+      {
+        code: 'NOT_FOUND',
+      },
+    );
+    const providerError = new AiProviderError('MODEL_NOT_FOUND', cause, {
+      httpStatus: 404,
+      providerStatus: 'NOT_FOUND',
     });
     const { service } = makeService({
-      generate: () => Promise.reject(new Error(`provider failure ${hiddenKeyText}`, { cause })),
+      generate: () => Promise.reject(providerError),
     });
     const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
@@ -238,11 +245,17 @@ describe('AiService', () => {
       expect(warning).toHaveBeenCalledTimes(1);
       expect(warning.mock.calls[0]?.[0]).toEqual({
         providerKind: AiProviderKind.OPENAI,
-        errorCode: 'NETWORK',
+        errorCode: 'MODEL_NOT_FOUND',
         causeName: 'Error',
-        causeCode: 'ECONNREFUSED',
+        causeCode: 'NOT_FOUND',
+        httpStatus: 404,
+        providerStatus: 'NOT_FOUND',
         requestId: 'request-provider-failure',
       });
+      const serializedWarning = JSON.stringify(warning.mock.calls);
+      expect(serializedWarning).not.toContain(hiddenKeyText);
+      expect(serializedWarning).not.toContain('?key=');
+      expect(serializedWarning).not.toContain('provider error text');
     } finally {
       warning.mockRestore();
     }

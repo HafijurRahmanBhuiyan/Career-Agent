@@ -56,10 +56,10 @@ Gemini requests use the `/v1beta` API path and send the API key in the `x-goog-a
 | Status label | Meaning | What to do |
 | --- | --- | --- |
 | Key rejected | Credentials or access were rejected | Check the key, account access, and selected provider |
-| No credit or quota | Provider reports exhausted credit or billing quota | Add credit, enable billing, or select another provider |
+| No credit or quota (HTTP 402) | Provider reports exhausted credit or no API budget | Add credit, enable billing/API budget, or select another provider |
 | Model not on your plan | The model requires a different plan or permission | Choose a model included in your plan or upgrade the plan |
 | Rate limited | Request rate limit was reached | Wait for the limit to reset or reduce request frequency |
-| Model not found | The model ID is unavailable to this account | Choose a model from the provider's current model list |
+| Model not found | The model ID is unavailable to this account; Gemini IDs must not include a leading `models/` prefix | Choose a model from the provider's current model list and enter the bare model ID |
 | Request rejected | The provider rejected request parameters | Review the model and request configuration |
 | Not reachable | Provider, network, or timeout failure | Check provider availability and network settings |
 | Blocked URL | The endpoint failed outbound URL safety checks | Use a permitted HTTPS endpoint or the local development setup below |

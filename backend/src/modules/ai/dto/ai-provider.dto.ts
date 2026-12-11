@@ -16,9 +16,12 @@ import {
   MinLength,
 } from 'class-validator';
 import { AiProviderKind } from '../../../generated/prisma/client';
+import { normalizeAiModel } from '../ai-model';
 
 const trimName = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+const normalizeModel = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? normalizeAiModel(value) : value;
 const API_KEY_PATTERN = /^[^\s\p{Cc}]{8,500}$/u;
 
 export class CreateAiProviderDto {
@@ -44,6 +47,7 @@ export class CreateAiProviderDto {
 
   @ApiPropertyOptional({ maxLength: 120 })
   @IsOptional()
+  @Transform(normalizeModel)
   @IsString()
   @MinLength(1)
   @MaxLength(120)
@@ -85,6 +89,7 @@ export class UpdateAiProviderDto {
 
   @ApiProperty({ maxLength: 120 })
   @IsDefined()
+  @Transform(normalizeModel)
   @IsString()
   @MinLength(1)
   @MaxLength(120)

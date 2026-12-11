@@ -4,6 +4,10 @@ describe('mapProviderError', () => {
   it.each([
     [{ status: 401 }, 'AUTH_FAILED'],
     [{ status: 403 }, 'AUTH_FAILED'],
+    [{ status: 402 }, 'QUOTA_EXCEEDED'],
+    [{ status: 402, type: 'billing_no_api_budget_configured', code: '2314' }, 'QUOTA_EXCEEDED'],
+    [{ status: 400, error: { code: 'no_api_budget' } }, 'QUOTA_EXCEEDED'],
+    [{ status: 403, type: 'payment_required' }, 'QUOTA_EXCEEDED'],
     [{ status: 403, type: 'tier_not_allowed', code: '1910' }, 'MODEL_NOT_ALLOWED'],
     [{ status: 403, error: { code: 'model_not_allowed' } }, 'MODEL_NOT_ALLOWED'],
     [{ status: 429 }, 'RATE_LIMITED'],
@@ -60,7 +64,22 @@ describe('mapProviderError', () => {
     expect(providerFailureCause(failure)).toEqual({
       causeName: 'Error',
       causeCode: 'ECONNREFUSED',
+      httpStatus: null,
+      providerStatus: null,
     });
     expect(JSON.stringify(providerFailureCause(failure))).not.toContain('private socket detail');
+  });
+
+  it('extracts safe HTTP and structured provider status diagnostics', () => {
+    const failure = new AiProviderError('MODEL_NOT_FOUND', undefined, {
+      httpStatus: 404,
+      providerStatus: 'NOT_FOUND',
+    });
+    expect(providerFailureCause(failure)).toEqual({
+      causeName: 'AiProviderError',
+      causeCode: 'MODEL_NOT_FOUND',
+      httpStatus: 404,
+      providerStatus: 'NOT_FOUND',
+    });
   });
 });

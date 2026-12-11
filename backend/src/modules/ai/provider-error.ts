@@ -14,19 +14,32 @@ export const AI_PROVIDER_ERROR_CODES = [
 
 export type AiProviderErrorCode = (typeof AI_PROVIDER_ERROR_CODES)[number];
 
+export interface AiProviderErrorDiagnostics {
+  httpStatus?: number | null;
+  providerStatus?: string | null;
+}
+
 export class AiProviderError extends Error {
   constructor(
     readonly code: AiProviderErrorCode,
     cause?: unknown,
+    diagnostics: AiProviderErrorDiagnostics = {},
   ) {
     super(code, cause === undefined ? undefined : { cause });
     this.name = 'AiProviderError';
+    this.httpStatus = diagnostics.httpStatus ?? null;
+    this.providerStatus = diagnostics.providerStatus ?? null;
   }
+
+  readonly httpStatus: number | null;
+  readonly providerStatus: string | null;
 }
 
 interface ErrorFields {
   status?: number;
   statusName?: string;
+  httpStatus?: number;
+  providerStatus?: string;
   code?: string;
   type?: string;
   reason?: string;
@@ -41,6 +54,8 @@ function errorFields(error: unknown): ErrorFields {
   const value = error as {
     status?: unknown;
     statusCode?: unknown;
+    httpStatus?: unknown;
+    providerStatus?: unknown;
     code?: unknown;
     errorCode?: unknown;
     type?: unknown;
@@ -54,6 +69,8 @@ function errorFields(error: unknown): ErrorFields {
   return {
     status: typeof status === 'number' ? status : undefined,
     statusName: typeof value.status === 'string' ? value.status : undefined,
+    httpStatus: typeof value.httpStatus === 'number' ? value.httpStatus : undefined,
+    providerStatus: typeof value.providerStatus === 'string' ? value.providerStatus : undefined,
     code:
       typeof value.code === 'string'
         ? value.code
@@ -136,11 +153,27 @@ const MODEL_NOT_ALLOWED_MARKERS = [
 export function providerFailureCause(error: unknown): {
   causeName: string | null;
   causeCode: string | null;
+  httpStatus: number | null;
+  providerStatus: string | null;
 } {
   const chain = causeChain(error);
   const cause = chain.length > 1 ? chain[chain.length - 1] : chain[0];
   const fields = errorFields(cause);
-  return { causeName: fields.name ?? null, causeCode: fields.code ?? null };
+  const allFields = structuredErrorNodes(error).map(errorFields);
+  const httpStatus =
+    allFields.find((item) => item.httpStatus !== undefined)?.httpStatus ??
+    allFields.find((item) => item.status !== undefined)?.status ??
+    null;
+  const providerStatus =
+    allFields.find((item) => item.providerStatus !== undefined)?.providerStatus ??
+    allFields.find((item) => item.statusName !== undefined)?.statusName ??
+    null;
+  return {
+    causeName: fields.name ?? null,
+    causeCode: fields.code ?? null,
+    httpStatus,
+    providerStatus,
+  };
 }
 
 export function mapProviderError(error: unknown): AiProviderErrorCode {
@@ -160,6 +193,16 @@ export function mapProviderError(error: unknown): AiProviderErrorCode {
     (item) => item instanceof TypeError && item.message === 'fetch failed',
   );
 
+  if (
+    hasStatus(402) ||
+    normalizedTokens.some((token) =>
+      ['billing_no_api_budget_configured', 'payment_required', 'no_api_budget'].some((marker) =>
+        token.includes(marker),
+      ),
+    )
+  ) {
+    return 'QUOTA_EXCEEDED';
+  }
   if (
     hasStatus(429) &&
     normalizedTokens.some((token) => QUOTA_MARKERS.some((marker) => token.includes(marker)))
