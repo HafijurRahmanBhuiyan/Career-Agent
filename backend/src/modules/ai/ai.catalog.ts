@@ -1,6 +1,6 @@
 import { AiProviderKind } from '../../generated/prisma/client';
 
-// Provider endpoints and model IDs verified against official documentation on 2026-12-09.
+// Provider endpoints and model IDs checked against official documentation; Gemini availability verified with a live key on 2026-12-11.
 // Defaults are suggestions; users can override the model per provider. Verify against the provider's model list.
 export interface BuiltinProviderCatalogEntry {
   kind: Exclude<AiProviderKind, 'CUSTOM_OPENAI_COMPATIBLE'>;
@@ -32,8 +32,8 @@ export const AI_CATALOG: BuiltinProviderCatalogEntry[] = [
     kind: AiProviderKind.GOOGLE_GEMINI,
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-3.5-flash', 'gemini-3.7-flash'],
+    defaultModel: 'gemini-3.5-flash',
+    suggestedModels: ['gemini-3.7-flash', 'gemini-3.5-flash-lite'],
     requiresBaseUrl: false,
   },
   {

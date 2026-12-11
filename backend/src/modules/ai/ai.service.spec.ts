@@ -10,7 +10,7 @@ import { AiService } from './ai.service';
 import { builtinProvider } from './ai.catalog';
 import { AiNetworkService } from './net/ai-network.service';
 import { LlmProviderFactory } from './providers/llm-provider';
-import { AiProviderError } from './provider-error';
+import { AiProviderError, mapProviderError } from './provider-error';
 
 const userId = 'user-1';
 const input = { feature: 'unit-test', messages: [{ role: 'user' as const, content: 'hello' }] };
@@ -286,6 +286,44 @@ describe('AiService', () => {
     });
     expect(usageRows.map(({ success, errorCode }) => ({ success, errorCode }))).toEqual([
       { success: false, errorCode: 'MODEL_NOT_ALLOWED' },
+      { success: true, errorCode: null },
+    ]);
+  });
+
+  it('falls through after Gemini reports 503 UNAVAILABLE', async () => {
+    const providers = ['gemini', 'backup'].map((id, priority) => ({
+      id,
+      userId,
+      kind: id === 'gemini' ? AiProviderKind.GOOGLE_GEMINI : AiProviderKind.OPENAI,
+      model: `${id}-model`,
+      baseUrl: null,
+      apiKeyEnc: `ciphertext-${id}`,
+      priority,
+      enabled: true,
+    }));
+    const mappedFailure = mapProviderError({
+      status: 503,
+      error: { status: 'UNAVAILABLE' },
+    });
+    const { service, factory, updates, usageRows } = makeService({
+      providers,
+      generate: (id) =>
+        id === 'gemini'
+          ? Promise.reject(new AiProviderError(mappedFailure))
+          : Promise.resolve({ text: 'backup answer', inputTokens: 2, outputTokens: 1 }),
+    });
+
+    expect(mappedFailure).toBe('PROVIDER_ERROR');
+    await expect(service.generate(userId, input)).resolves.toMatchObject({ text: 'backup answer' });
+    expect(factory.create.mock.calls.map(([provider]) => provider.id)).toEqual([
+      'gemini',
+      'backup',
+    ]);
+    expect(updates[0]).toMatchObject({
+      data: { status: AiProviderStatus.ERROR, lastErrorCode: 'PROVIDER_ERROR' },
+    });
+    expect(usageRows.map(({ success, errorCode }) => ({ success, errorCode }))).toEqual([
+      { success: false, errorCode: 'PROVIDER_ERROR' },
       { success: true, errorCode: null },
     ]);
   });

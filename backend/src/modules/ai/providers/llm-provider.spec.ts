@@ -116,6 +116,14 @@ describe('provider adapters against local provider-shaped endpoints', () => {
     ).toBe('QUOTA_EXCEEDED');
   });
 
+  it('maps Gemini 503 UNAVAILABLE responses to PROVIDER_ERROR', async () => {
+    expect(
+      await callLocalProvider(AiProviderKind.GOOGLE_GEMINI, 503, {
+        error: { status: 'UNAVAILABLE' },
+      }),
+    ).toBe('PROVIDER_ERROR');
+  });
+
   it('maps Mistral tier restrictions from an OpenAI-compatible 403 response', async () => {
     expect(
       await callLocalProvider(AiProviderKind.MISTRAL, 403, {

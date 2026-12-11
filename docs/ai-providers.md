@@ -24,7 +24,7 @@ Endpoints and suggested model IDs were checked against official provider documen
 | --- | --- | --- | --- | --- |
 | OpenAI | `https://api.openai.com/v1` | `gpt-6.2-sol` | `gpt-6.2-astra`, `gpt-6-luna` | [Models](https://developers.openai.com/api/docs/models), [API reference](https://platform.openai.com/docs/api-reference) |
 | Anthropic | `https://api.anthropic.com` | `claude-sonnet-5` | `claude-opus-5`, `claude-haiku-4-5-20251001` | [Models and deprecations](https://docs.anthropic.com/en/docs/about-claude/model-deprecations), [SDK overview](https://platform.claude.com/docs/en/cli-sdks-libraries/overview) |
-| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash` | `gemini-3.5-flash`, `gemini-3.7-flash` | [Models](https://ai.google.dev/gemini-api/docs/models) |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.5-flash` | `gemini-3.7-flash`, `gemini-3.5-flash-lite` | [Models](https://ai.google.dev/gemini-api/docs/models) |
 | Groq | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | `openai/gpt-oss-20b`, `llama-3.3-70b-versatile` | [Models](https://console.groq.com/docs/models) |
 | Mistral | `https://api.mistral.ai/v1` | `mistral-small-latest` | `mistral-medium-latest`, `mistral-large-latest` | [Models](https://docs.mistral.ai/models), [migration guide](https://docs.mistral.ai/resources/migration-guides) |
 | Cerebras | `https://api.cerebras.ai/v1` | `qwen-3.8-27b` | `gpt-oss-120b`, `gemma-4-31b` | [API overview](https://inference-docs.cerebras.ai/), [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai), [model selection](https://inference-docs.cerebras.ai/models/choose-a-model) |
@@ -60,6 +60,7 @@ Gemini requests use the `/v1beta` API path and send the API key in the `x-goog-a
 | Model not on your plan | The model requires a different plan or permission | Choose a model included in your plan or upgrade the plan |
 | Rate limited | Request rate limit was reached | Wait for the limit to reset or reduce request frequency |
 | Model not found | The model ID is unavailable to this account; Gemini IDs must not include a leading `models/` prefix | Choose a model from the provider's current model list and enter the bare model ID |
+| Model not found for Gemini | The model may be retired for new users | Pick another model from the model list |
 | Request rejected | The provider rejected request parameters | Review the model and request configuration |
 | Not reachable | Provider, network, or timeout failure | Check provider availability and network settings |
 | Blocked URL | The endpoint failed outbound URL safety checks | Use a permitted HTTPS endpoint or the local development setup below |
