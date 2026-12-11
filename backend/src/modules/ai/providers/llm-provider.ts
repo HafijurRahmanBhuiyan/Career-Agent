@@ -71,6 +71,20 @@ function usage(result: {
   };
 }
 
+const ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES = [
+  'claude-opus-4-7',
+  'claude-opus-4-8',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-fable-5',
+  'claude-mythos-5',
+  'claude-mythos-preview',
+];
+
+function anthropicModelSupportsTemperature(model: string): boolean {
+  return !ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES.some((prefix) => model.startsWith(prefix));
+}
+
 class OpenAICompatibleProvider implements LlmProvider {
   constructor(
     private readonly apiKey: string,
@@ -104,7 +118,9 @@ class AnthropicProvider implements LlmProvider {
     const model = new ChatAnthropic({
       apiKey: this.apiKey,
       model: input.model,
-      temperature: input.temperature ?? 0,
+      ...(anthropicModelSupportsTemperature(input.model)
+        ? { temperature: input.temperature ?? 0 }
+        : {}),
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       maxRetries: 0,
       clientOptions: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },

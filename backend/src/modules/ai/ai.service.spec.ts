@@ -1,8 +1,15 @@
 import { AiProviderKind, AiProviderStatus } from '../../generated/prisma/client';
 import { Logger } from '@nestjs/common';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { ApiErrorException } from '../../common/api-error.exception';
 import { FixedWindowLimiter } from '../../common/fixed-window-limiter';
+import { AppConfigService } from '../../config/app-config.service';
+import { loadConfig } from '../../config/config.schema';
 import { AiService } from './ai.service';
+import { builtinProvider } from './ai.catalog';
+import { AiNetworkService } from './net/ai-network.service';
+import { LlmProviderFactory } from './providers/llm-provider';
 import { AiProviderError } from './provider-error';
 
 const userId = 'user-1';
@@ -20,6 +27,7 @@ function makeService(
     maxAttempts?: number;
     requestTimeoutMs?: number;
     totalTimeoutMs?: number;
+    nodeEnv?: string;
   } = {},
 ) {
   const configured = options.providers ?? [
@@ -63,6 +71,7 @@ function makeService(
   };
   const config = {
     config: {
+      nodeEnv: options.nodeEnv ?? 'test',
       aiRequestsPerMinute: options.requestLimit ?? 20,
       aiDailyTokenLimit: options.dailyTokens ?? 300_000,
       aiRequestTimeoutMs: options.requestTimeoutMs ?? 30_000,
@@ -78,6 +87,66 @@ function makeService(
     config as never,
   );
   return { service, updates, usageRows, prisma, encryption, factory };
+}
+
+async function runAnthropicTestCall(status: number, responseBody: unknown) {
+  let requestPath: string | undefined;
+  let requestBody: Record<string, unknown> | undefined;
+  let requestCount = 0;
+  const server = createServer((request, response) => {
+    requestCount += 1;
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      requestPath = request.url;
+      requestBody = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(responseBody));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const providerConfig = {
+    id: 'anthropic-provider',
+    userId,
+    kind: AiProviderKind.ANTHROPIC,
+    baseUrl: `http://127.0.0.1:${port}`,
+    model: builtinProvider(AiProviderKind.ANTHROPIC)!.defaultModel,
+    apiKeyEnc: 'ciphertext-test-only',
+  };
+  const prisma = {
+    aiProviderConfig: {
+      findFirst: jest.fn().mockResolvedValue(providerConfig),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    aiUsageRecord: { create: jest.fn().mockResolvedValue({}) },
+  };
+  const encryption = { decrypt: jest.fn().mockReturnValue('local-test-key') };
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/db',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+    GOOGLE_CLIENT_ID: 'test-client',
+    ENCRYPTION_KEYS: JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') }),
+    ENCRYPTION_KEY_ID: 'test',
+    AI_ALLOW_PRIVATE_BASE_URLS: 'true',
+  });
+  const ai = new AiService(
+    prisma as never,
+    new FixedWindowLimiter(),
+    encryption as never,
+    new LlmProviderFactory(new AiNetworkService({ config } as AppConfigService)),
+    { config } as AppConfigService,
+  );
+
+  try {
+    const result = await ai.testProvider(userId, providerConfig.id, 'anthropic-test-request');
+    return { result, requestPath, requestBody, requestCount };
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 }
 
 describe('AiService', () => {
@@ -261,6 +330,62 @@ describe('AiService', () => {
     }
   });
 
+  it('adds redacted debug message and local stack frames for UNKNOWN errors in development', async () => {
+    const longToken = 'long-token-that-must-be-redacted-123456';
+    const error = new Error(`diagnostic secret-key ${longToken}${' detail'.repeat(60)}`);
+    const { service } = makeService({
+      nodeEnv: 'development',
+      generate: () => Promise.reject(error),
+    });
+    const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await expect(service.generate(userId, input)).rejects.toMatchObject({
+        code: 'AI_UNAVAILABLE',
+      });
+      const logged = warning.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(String(logged.debugMessage).startsWith('diagnostic [redacted] [redacted]')).toBe(true);
+      expect(String(logged.debugMessage)).toHaveLength(300);
+      expect(String(logged.debugMessage)).not.toContain('secret-key');
+      expect(String(logged.debugMessage)).not.toContain(longToken);
+      expect((logged.debugStack as string[]).length).toBeGreaterThan(0);
+      expect((logged.debugStack as string[]).length).toBeLessThanOrEqual(3);
+      expect((logged.debugStack as string[]).every((frame) => /^[^/\\]+:\d+$/.test(frame))).toBe(
+        true,
+      );
+      expect(JSON.stringify(logged)).not.toContain('/Users/');
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it.each([
+    ['production', 'UNKNOWN', new Error('private diagnostic text')],
+    ['test', 'UNKNOWN', new Error('private diagnostic text')],
+    ['development', 'NETWORK', new AiProviderError('NETWORK')],
+  ] as const)(
+    'does not add debug diagnostics in %s mode for %s errors',
+    async (nodeEnv, expectedCode, error) => {
+      const { service } = makeService({
+        nodeEnv,
+        generate: () => Promise.reject(error),
+      });
+      const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      try {
+        await expect(service.generate(userId, input)).rejects.toMatchObject({
+          code: 'AI_UNAVAILABLE',
+        });
+        const logged = warning.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect(logged.errorCode).toBe(expectedCode);
+        expect(logged).not.toHaveProperty('debugMessage');
+        expect(logged).not.toHaveProperty('debugStack');
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
+
   it('returns a provider result when successful usage bookkeeping fails without trying a fallback', async () => {
     const providers = ['first', 'second'].map((id, priority) => ({
       id,
@@ -402,5 +527,43 @@ describe('AiService', () => {
     expect(caught).toMatchObject({ code: 'AI_UNAVAILABLE' });
     expect(JSON.stringify((caught as ApiErrorException).details)).toContain('TIMEOUT');
     expect(timed.usageRows).toHaveLength(1);
+  });
+});
+
+describe('AiService Anthropic provider test flow', () => {
+  it('sends the exact provider Test request through the real adapter without a local SDK failure', async () => {
+    const { result, requestPath, requestBody, requestCount } = await runAnthropicTestCall(200, {
+      id: 'msg_test',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-sonnet-5',
+      content: [{ type: 'text', text: 'OK' }],
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 1 },
+    });
+
+    expect(requestCount).toBe(1);
+    expect(requestPath).toBe('/v1/messages');
+    expect(requestBody).toMatchObject({
+      model: 'claude-sonnet-5',
+      max_tokens: 8,
+      stream: false,
+    });
+    expect(requestBody).not.toHaveProperty('temperature');
+    expect(result.ok).toBe(true);
+  });
+
+  it('maps an Anthropic wrong-key response to AUTH_FAILED after the request reaches the server', async () => {
+    const { result, requestPath, requestBody, requestCount } = await runAnthropicTestCall(401, {
+      type: 'error',
+      error: { type: 'authentication_error' },
+    });
+
+    expect(requestCount).toBe(1);
+    expect(requestPath).toBe('/v1/messages');
+    expect(requestBody).toMatchObject({ max_tokens: 8 });
+    expect(requestBody).not.toHaveProperty('temperature');
+    expect(result).toMatchObject({ ok: false, errorCode: 'AUTH_FAILED' });
   });
 });

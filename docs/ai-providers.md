@@ -72,6 +72,8 @@ Fallback continues for transient, model, credential, and URL failures. `BAD_REQU
 
 Provider defaults are suggestions; users can override the model per provider. Verify against the provider's model list. Provider error mapping uses structured status, code, type, and reason fields; it does not retain or log provider error text. DNS lookups are pinned to a validated address, and the connection lookup supports both Node's single-address and `all: true` callback contracts.
 
+In development only, `UNKNOWN` provider failures include a truncated message and three sanitized stack locations; the API key and long token-like strings are redacted. Production and test logs omit these debug fields.
+
 ## Verification
 
 `backend/src/modules/ai/ai.service.spec.ts` covers fallback, usage privacy and limits; the network guard and circuit breaker have focused unit suites. `backend/test/ai.e2e-spec.ts` exercises the real adapter and database when Docker and the test database are available. The Providers API adapter has Vitest coverage for mapping, write-only key handling and error notices.

@@ -82,6 +82,29 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+function redactDiagnosticMessage(message: string, providerApiKey: string | null): string {
+  const withKeyRedacted = providerApiKey
+    ? message.split(providerApiKey).join('[redacted]')
+    : message;
+  return withKeyRedacted.replace(/[A-Za-z0-9_-]{20,}/g, '[redacted]').slice(0, 300);
+}
+
+function diagnosticStack(error: unknown): string[] {
+  if (!(error instanceof Error) || typeof error.stack !== 'string') return [];
+  return error.stack
+    .split('\n')
+    .slice(1)
+    .flatMap((frame) => {
+      const location = frame.match(/(?:\(|at )(.+?):(\d+):\d+\)?$/);
+      if (location === null) return [];
+      const fileName = location[1]?.replace(/\\/g, '/').split('/').pop();
+      return fileName === undefined
+        ? []
+        : [`${fileName.replace(/[A-Za-z0-9_-]{20,}/g, '[redacted]')}:${location[2]}`];
+    })
+    .slice(0, 3);
+}
+
 @Injectable()
 export class AiService {
   private readonly circuit: CircuitBreaker;
@@ -121,6 +144,7 @@ export class AiService {
       }
       attempts += 1;
       const attemptStarted = Date.now();
+      let providerApiKey: string | null = null;
       const attemptController = new AbortController();
       const totalController = new AbortController();
       const attemptTimeout = Math.min(this.config.config.aiRequestTimeoutMs, remaining);
@@ -139,6 +163,7 @@ export class AiService {
         if (ciphertext === null) throw new Error('Missing provider key');
         const context = `ai-provider-key:${userId}:${candidate.id}`;
         const key = this.encryption.decrypt(ciphertext, context);
+        providerApiKey = key;
         const provider = this.providers.create(candidate, key);
         const result = await withAbort(
           provider.generate({
@@ -175,7 +200,13 @@ export class AiService {
         return result;
       } catch (error) {
         const errorCode = mapProviderError(error);
-        this.logProviderFailure(candidate.kind, errorCode, error, input.requestId ?? null);
+        this.logProviderFailure(
+          candidate.kind,
+          errorCode,
+          error,
+          input.requestId ?? null,
+          providerApiKey,
+        );
         this.circuit.failure(candidate.id);
         attemptErrorCodes.push(errorCode);
         if (errorCode !== 'BAD_REQUEST') {
@@ -239,14 +270,16 @@ export class AiService {
     const signal = AbortSignal.timeout(this.config.config.aiRequestTimeoutMs);
     let result: LlmGenerateResult | undefined;
     let errorCode: AiProviderErrorCode | undefined;
+    let providerApiKey: string | null = null;
     try {
       const context = `ai-provider-key:${userId}:${candidate.id}`;
       const key = this.encryption.decrypt(candidate.apiKeyEnc, context);
+      providerApiKey = key;
       const provider = this.providers.create(candidate, key);
       result = await provider.generate({ ...testInput, model, signal });
     } catch (error) {
       errorCode = mapProviderError(error);
-      this.logProviderFailure(candidate.kind, errorCode, error, requestId);
+      this.logProviderFailure(candidate.kind, errorCode, error, requestId, providerApiKey);
     }
     const latencyMs = Date.now() - startedAt;
     const ok = errorCode === undefined;
@@ -332,8 +365,11 @@ export class AiService {
     errorCode: AiProviderErrorCode,
     error: unknown,
     requestId: string | null,
+    providerApiKey: string | null,
   ): void {
     const { causeName, causeCode, httpStatus, providerStatus } = providerFailureCause(error);
+    const includeDebugDetails =
+      errorCode === 'UNKNOWN' && this.config.config.nodeEnv === 'development';
     this.logger.warn({
       providerKind,
       errorCode,
@@ -342,6 +378,15 @@ export class AiService {
       httpStatus,
       providerStatus,
       requestId,
+      ...(includeDebugDetails
+        ? {
+            debugMessage: redactDiagnosticMessage(
+              error instanceof Error ? error.message : '',
+              providerApiKey,
+            ),
+            debugStack: diagnosticStack(error),
+          }
+        : {}),
     });
   }
 }
