@@ -61,4 +61,11 @@ and external id; the server obtains the job snapshot from its cache.
   roles are rejected by validation and never trusted.
 - Suspended users are treated as unauthenticated (`FORBIDDEN` / `UNAUTHORIZED`).
 
+All `/api/v1/integrations/github` routes, including the OAuth callback, require
+the signed-in session and derive ownership from `@CurrentUser()`. The callback
+consumes a single-use state bound to that user; state from another session,
+unknown state, expired state, and replayed state are rejected. Repository sync,
+selection, status, and disconnect are scoped to the session user. See
+[integrations](integrations.md).
+
 See `docs/authentication.md` for the session and cookie design.

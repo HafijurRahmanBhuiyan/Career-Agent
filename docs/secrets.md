@@ -2,6 +2,8 @@
 
 Provider API keys are encrypted in the backend using Node.js AES-256-GCM. The nonce is random for every encryption, and the user and record id are authenticated as additional data so ciphertext cannot be moved between provider rows or users. Ciphertext uses the versioned format `v1.<key-id>.<iv>.<tag>.<data>`.
 
+OAuth access and refresh tokens use the same keyring and versioned ciphertext format. Their authenticated context is `oauth-token:<userId>:<connectionId>`, binding a token to its user and connection. Tokens are decrypted only inside server operations that call or revoke the provider. Rotating the master key follows the same process below; saving a connection encrypts its tokens with the current key id.
+
 ## Generate and configure a key
 
 From `backend/`, run:

@@ -50,6 +50,12 @@ describe('loadConfig', () => {
       adzunaBaseUrl: 'https://api.adzuna.com/v1/api',
       arbeitnowBaseUrl: 'https://www.arbeitnow.com/api/job-board-api',
       remoteokBaseUrl: 'https://remoteok.com/api',
+      githubClientId: undefined,
+      githubClientSecret: undefined,
+      githubOauthBaseUrl: 'https://github.com',
+      githubApiBaseUrl: 'https://api.github.com',
+      oauthStateTtlSeconds: 600,
+      githubRequestsPerMinute: 12,
     });
   });
 
@@ -209,6 +215,40 @@ describe('loadConfig', () => {
     expect(config.adzunaAppId).toBe('id');
     expect(config.adzunaAppKey).toBe('key');
     expect(config.adzunaBaseUrl).toBe('http://127.0.0.1:9');
+  });
+
+  it('validates GitHub OAuth credentials, limits and development URL overrides', () => {
+    expect(() => loadConfig({ ...LOCAL_ENV, GITHUB_CLIENT_ID: 'client-id' })).toThrow(
+      /GITHUB_CLIENT_ID/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, OAUTH_STATE_TTL_SECONDS: '59' })).toThrow(
+      /OAUTH_STATE_TTL_SECONDS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, GITHUB_REQUESTS_PER_MINUTE: '121' })).toThrow(
+      /GITHUB_REQUESTS_PER_MINUTE/,
+    );
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'https://career.example.com',
+        GITHUB_API_BASE_URL: 'https://api.example.test',
+      }),
+    ).toThrow(/GITHUB_API_BASE_URL/);
+    const config = loadConfig({
+      ...LOCAL_ENV,
+      GITHUB_CLIENT_ID: 'client-id',
+      GITHUB_CLIENT_SECRET: 'client-secret',
+      GITHUB_OAUTH_BASE_URL: 'http://127.0.0.1:9999',
+      GITHUB_API_BASE_URL: 'http://127.0.0.1:9998',
+      OAUTH_STATE_TTL_SECONDS: '300',
+      GITHUB_REQUESTS_PER_MINUTE: '20',
+    });
+    expect(config.githubClientId).toBe('client-id');
+    expect(config.githubOauthBaseUrl).toBe('http://127.0.0.1:9999');
+    expect(config.githubApiBaseUrl).toBe('http://127.0.0.1:9998');
+    expect(config.oauthStateTtlSeconds).toBe(300);
+    expect(config.githubRequestsPerMinute).toBe(20);
   });
 
   it('requires DATABASE_URL and REDIS_URL', () => {

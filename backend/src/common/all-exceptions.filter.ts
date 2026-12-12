@@ -62,6 +62,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     reply.header('X-Request-Id', requestId);
+    if (request.url.split('?')[0]?.startsWith('/api/v1/integrations/github')) {
+      reply.header('Cache-Control', 'no-store');
+    }
     reply.status(status).send({
       error: {
         code,

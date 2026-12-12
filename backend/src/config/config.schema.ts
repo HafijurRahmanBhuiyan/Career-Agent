@@ -32,6 +32,7 @@ const SENSITIVE_ENV_KEYS = [
   'REDIS_URL',
   'POSTGRES_PASSWORD',
   'REDIS_PASSWORD',
+  'GITHUB_CLIENT_SECRET',
 ] as const;
 
 function parseBoolean(value: unknown): unknown {
@@ -144,6 +145,12 @@ const rawEnvSchema = z
     ADZUNA_BASE_URL: z.string().url().optional(),
     ARBEITNOW_BASE_URL: z.string().url().optional(),
     REMOTEOK_BASE_URL: z.string().url().optional(),
+    GITHUB_CLIENT_ID: z.string().trim().min(1).optional(),
+    GITHUB_CLIENT_SECRET: z.string().trim().min(1).optional(),
+    GITHUB_OAUTH_BASE_URL: z.string().url().optional(),
+    GITHUB_API_BASE_URL: z.string().url().optional(),
+    OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
+    GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
   })
   .superRefine((env, ctx) => {
     if ((env.ADZUNA_APP_ID === undefined) !== (env.ADZUNA_APP_KEY === undefined)) {
@@ -153,8 +160,23 @@ const rawEnvSchema = z
         message: 'both Adzuna credentials must be set together',
       });
     }
+    if ((env.GITHUB_CLIENT_ID === undefined) !== (env.GITHUB_CLIENT_SECRET === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GITHUB_CLIENT_ID'],
+        message: 'both GitHub OAuth credentials must be set together',
+      });
+    }
     if (env.NODE_ENV === 'production') {
       for (const key of ['ADZUNA_BASE_URL', 'ARBEITNOW_BASE_URL', 'REMOTEOK_BASE_URL'] as const) {
+        if (env[key] !== undefined)
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'provider URL overrides are not allowed in production',
+          });
+      }
+      for (const key of ['GITHUB_OAUTH_BASE_URL', 'GITHUB_API_BASE_URL'] as const) {
         if (env[key] !== undefined)
           ctx.addIssue({
             code: 'custom',
@@ -283,6 +305,12 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   adzunaBaseUrl: env.ADZUNA_BASE_URL ?? 'https://api.adzuna.com/v1/api',
   arbeitnowBaseUrl: env.ARBEITNOW_BASE_URL ?? 'https://www.arbeitnow.com/api/job-board-api',
   remoteokBaseUrl: env.REMOTEOK_BASE_URL ?? 'https://remoteok.com/api',
+  githubClientId: env.GITHUB_CLIENT_ID,
+  githubClientSecret: env.GITHUB_CLIENT_SECRET,
+  githubOauthBaseUrl: env.GITHUB_OAUTH_BASE_URL ?? 'https://github.com',
+  githubApiBaseUrl: env.GITHUB_API_BASE_URL ?? 'https://api.github.com',
+  oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
+  githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
 }));
 
 export type AppConfig = z.infer<typeof envSchema>;

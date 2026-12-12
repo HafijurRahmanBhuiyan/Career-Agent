@@ -23,6 +23,19 @@ enum AuditAction {
   LOGOUT
   ACCOUNT_CONFLICT
   SESSION_LIMIT_REVOKED
+  INTEGRATION_CONNECTED
+  INTEGRATION_DISCONNECTED
+}
+
+enum OAuthProvider {
+  GITHUB
+  LINKEDIN
+  GMAIL
+}
+
+enum OAuthConnectionStatus {
+  ACTIVE
+  NEEDS_REAUTH
 }
 
 enum ProfileBackground {
@@ -119,6 +132,8 @@ model User {
   aiProviderConfigs AiProviderConfig[]
   aiUsageRecords    AiUsageRecord[]
   userJobs          UserJob[]
+  oauthConnections  OAuthConnection[]
+  githubRepos       GithubRepo[]
 
   @@map("users")
 }
@@ -343,4 +358,54 @@ model UserJob {
   @@unique([userId, source, externalId])
   @@index([userId, status, updatedAt(sort: Desc)])
   @@map("user_jobs")
+}
+
+model OAuthConnection {
+  id                String                @id @default(uuid(7)) @db.Uuid
+  userId            String                @map("user_id") @db.Uuid
+  user              User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          OAuthProvider
+  providerAccountId String                @map("provider_account_id") @db.VarChar(100)
+  providerLogin     String                @map("provider_login") @db.VarChar(100)
+  avatarUrl         String?               @map("avatar_url") @db.VarChar(500)
+  scopes            String[]              @default([])
+  accessTokenEnc    String                @map("access_token_enc") @db.Text
+  refreshTokenEnc   String?               @map("refresh_token_enc") @db.Text
+  accessExpiresAt   DateTime?             @map("access_expires_at") @db.Timestamptz(3)
+  status            OAuthConnectionStatus @default(ACTIVE)
+  lastUsedAt        DateTime?             @map("last_used_at") @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  githubRepos       GithubRepo[]
+
+  @@unique([userId, provider])
+  @@unique([provider, providerAccountId])
+  @@map("oauth_connections")
+}
+
+model GithubRepo {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  userId       String          @map("user_id") @db.Uuid
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connectionId String          @map("connection_id") @db.Uuid
+  connection   OAuthConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  githubRepoId BigInt          @map("github_repo_id")
+  fullName     String          @map("full_name") @db.VarChar(200)
+  name         String          @db.VarChar(100)
+  description  String?         @db.VarChar(500)
+  htmlUrl      String          @map("html_url") @db.VarChar(500)
+  language     String?         @db.VarChar(60)
+  stars        Int
+  forks        Int
+  topics       String[]        @default([])
+  isFork       Boolean         @map("is_fork")
+  isArchived   Boolean         @map("is_archived")
+  pushedAt     DateTime?       @map("pushed_at") @db.Timestamptz(3)
+  selected     Boolean         @default(false)
+  selectedAt   DateTime?       @map("selected_at") @db.Timestamptz(3)
+  syncedAt     DateTime        @map("synced_at") @db.Timestamptz(3)
+
+  @@unique([userId, githubRepoId])
+  @@index([userId, selected])
+  @@map("github_repos")
 }

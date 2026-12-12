@@ -30,6 +30,6 @@ import { SessionService } from './session.service';
       useClass: AuthGuard,
     },
   ],
-  exports: [FixedWindowLimiter],
+  exports: [FixedWindowLimiter, AuditService],
 })
 export class AuthModule {}

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AppConfigService } from '../../config/app-config.service';
+import { readJsonLimited, safeFetch, SafeHttpError } from '../../common/safe-http';
 import type { JobSource, NormalizedJob, SearchParams } from './job.types';
 import { normalizeAdzuna, normalizeArbeitnow, normalizeRemoteOk } from './job-normalization';
 
@@ -69,73 +70,25 @@ export class RemoteOkThrottle {
 }
 const remoteOkThrottle = new RemoteOkThrottle();
 
-function isTimeoutFailure(error: unknown): boolean {
-  let current: unknown = error;
-  const visited = new Set<unknown>();
-  for (let depth = 0; depth < 5 && current && !visited.has(current); depth += 1) {
-    visited.add(current);
-    if (typeof current === 'object') {
-      const failure = current as { name?: unknown; code?: unknown; cause?: unknown };
-      if (
-        ['TimeoutError', 'AbortError'].includes(String(failure.name)) ||
-        [
-          'ABORT_ERR',
-          'UND_ERR_HEADERS_TIMEOUT',
-          'UND_ERR_BODY_TIMEOUT',
-          'UND_ERR_CONNECT_TIMEOUT',
-          'ETIMEDOUT',
-        ].includes(String(failure.code))
-      )
-        return true;
-      current = failure.cause;
-    } else {
-      break;
-    }
-  }
-  return false;
-}
-
-function mapRequestFailure(error: unknown): JobProviderError {
-  if (error instanceof JobProviderError) return error;
-  return new JobProviderError(isTimeoutFailure(error) ? 'TIMEOUT' : 'UNAVAILABLE');
-}
-
-async function readLimited(response: Response): Promise<string> {
-  const type = response.headers.get('content-type')?.toLowerCase() ?? '';
-  if (!type.includes('application/json')) throw new JobProviderError('UNAVAILABLE');
-  if (!response.body) throw new JobProviderError('UNAVAILABLE');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const part = await reader.read();
-    if (part.done) break;
-    size += part.value.byteLength;
-    if (size > MAX_BYTES) {
-      await reader.cancel();
-      throw new JobProviderError('UNAVAILABLE');
-    }
-    chunks.push(part.value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
 async function requestJson(url: URL, timeout: number): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      signal: AbortSignal.timeout(timeout),
-      redirect: 'error',
-      headers: { Accept: 'application/json', 'User-Agent': 'CareerAgent/1.0' },
-    });
+    response = await safeFetch(
+      url,
+      {
+        headers: { Accept: 'application/json', 'User-Agent': 'CareerAgent/1.0' },
+      },
+      timeout,
+    );
   } catch (e) {
-    throw mapRequestFailure(e);
+    throw new JobProviderError(e instanceof SafeHttpError ? e.code : 'UNAVAILABLE');
   }
   if (response.status === 429) throw new JobProviderError('RATE_LIMITED');
   if (!response.ok) throw new JobProviderError('UNAVAILABLE');
   try {
-    return JSON.parse(await readLimited(response)) as unknown;
+    return await readJsonLimited(response, MAX_BYTES);
   } catch (e) {
-    throw mapRequestFailure(e);
+    throw new JobProviderError(e instanceof SafeHttpError ? e.code : 'UNAVAILABLE');
   }
 }
 function normalizeText(s: string): string {

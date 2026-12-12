@@ -153,4 +153,22 @@ export class AppConfigService {
   get remoteokBaseUrl(): string {
     return this.values.remoteokBaseUrl;
   }
+  get githubClientId(): string | undefined {
+    return this.values.githubClientId;
+  }
+  get githubClientSecret(): string | undefined {
+    return this.values.githubClientSecret;
+  }
+  get githubOauthBaseUrl(): string {
+    return this.values.githubOauthBaseUrl;
+  }
+  get githubApiBaseUrl(): string {
+    return this.values.githubApiBaseUrl;
+  }
+  get oauthStateTtlSeconds(): number {
+    return this.values.oauthStateTtlSeconds;
+  }
+  get githubRequestsPerMinute(): number {
+    return this.values.githubRequestsPerMinute;
+  }
 }

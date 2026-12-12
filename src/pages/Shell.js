@@ -12,6 +12,7 @@ import { Li } from './LinkedIn.js';
 import { Jobs } from './Jobs.js';
 import { Inbox } from './Inbox.js';
 import { Prov } from './Providers.js';
+import { getGithubStatus } from '../api/integrations.js';
 
 const NAV = [['dashboard', 'home', 'Dashboard'], ['assistant', 'spark', 'AI Assistant'], 'Build', ['profile', 'user', 'Career Profile'], ['cv', 'file', 'CV Maker'], ['github', 'code', 'GitHub Analysis'], ['linkedin', 'send', 'LinkedIn Posts'], 'Search', ['jobs', 'job', 'Job Discovery'], ['inbox', 'mail', 'Career Inbox']];
 const PAGES = { dashboard: Dash, assistant: Assist, profile: Profile, cv: CVPage, github: Gh, linkedin: Li, jobs: Jobs, inbox: Inbox, settings: Prov };
@@ -23,9 +24,10 @@ export function Shell({ user, signOut, pg, go }) {
   const tm = useRef();
   const T = (m) => { setT(m); clearTimeout(tm.current); tm.current = setTimeout(() => setT(''), 3200); };
   const { data: d, set, status } = useProfile(user.email, T);
+  useEffect(() => { getGithubStatus().then((value) => { if (value.connected) setC((p) => ({ ...p, github: 1 })); }).catch(() => {}); }, []);
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [pg]);
   const tog = (k) => { setC((p) => ({ ...p, [k]: p[k] ? 0 : 1 })); T(c[k] ? 'Disconnected.' : 'Connected in preview. Real OAuth comes with the backend.'); };
-  const P = { d, set, c, tog, T, go, ai: () => setC((p) => ({ ...p, ai: 1 })) };
+  const P = { d, set, c, tog, setConn: (key, value) => setC((p) => ({ ...p, [key]: value ? 1 : 0 })), T, go, ai: () => setC((p) => ({ ...p, ai: 1 })) };
   const Pg = PAGES[pg] || Dash;
   return html`<div>
     <div class="top"><button aria-label="Menu" onClick=${() => setOpen(!open)}><${Ic} n="menu"/></button>Career Agent</div>

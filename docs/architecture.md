@@ -12,7 +12,7 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
-- Session-protected profile, CV, AI provider and job discovery APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots.
+- Session-protected profile, CV, AI provider, job discovery and GitHub integration APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys and OAuth tokens are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots. GitHub OAuth is read-only and syncs only public repositories.
 
 ## Logging policy
 
@@ -35,7 +35,7 @@ One NestJS application with one module per domain: health, profile, CV, jobs, in
 ### HTTP surface and frontend integration
 
 - Browsers call the API same-origin at `/api` in production. A reverse proxy or platform router forwards `/api` to the API process.
-- In development, Vite will proxy `/api` to the backend in a later phase. The frontend never receives backend secrets.
+- In development, Vite proxies `/api` to the backend. The frontend never receives backend secrets.
 - Requests and responses use JSON. The current health contract is under `/api/v1/health/*`.
 
 ### Authentication and sessions (later phase)
@@ -55,9 +55,9 @@ See `docs/database.md` for versions, migration conventions and local service com
 
 An AI layer will route prompts across free or low-cost providers (OpenAI, Gemini, Claude, Groq, Mistral, Cerebras and OpenAI-compatible endpoints) with fallback and per-provider budgets. LangGraph will orchestrate the career assistant and retrieval over the user's career profile and documents.
 
-### OAuth integrations (later phase)
+### OAuth integrations
 
-GitHub, LinkedIn and Gmail integrations use OAuth. Tokens are stored server-side, refreshed by background jobs, and never exposed to the browser. Publishing or sending anything externally requires explicit user approval.
+GitHub uses OAuth state and PKCE, stores tokens encrypted server-side, and exposes only public account metadata and synchronized public repositories. LinkedIn and Gmail remain future work. Publishing or sending anything externally requires explicit user approval.
 
 ## Scaling stages
 

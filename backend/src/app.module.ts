@@ -11,6 +11,7 @@ import { AiModule } from './modules/ai/ai.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { JobsModule } from './modules/jobs/jobs.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
     CvModule,
     AiModule,
     JobsModule,
+    IntegrationsModule,
   ],
 })
 export class AppModule {}
