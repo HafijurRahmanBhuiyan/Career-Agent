@@ -32,8 +32,9 @@ rejected. See `docs/profile.md` for the profile contract.
 
 All `/api/v1/cvs` routes require a session and derive ownership exclusively from
 `@CurrentUser()`. CV queries are scoped to that user. A CV owned by another user
-returns 404 for reads, writes, deletion, duplication, refresh, and PDF download.
-CV writes also require the Origin and CSRF checks.
+returns 404 for reads, writes, deletion, duplication, refresh, PDF download, and
+AI suggestions. CV writes and the suggestion endpoint also require the Origin and
+CSRF checks.
 
 All `/api/v1/ai` routes also require a session and derive user ownership from
 `@CurrentUser()`. Provider configuration reads and writes are scoped to that user;

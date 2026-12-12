@@ -13,6 +13,7 @@ The authenticated API exposes the following endpoints and success statuses:
 | POST | `/api/v1/cvs/:id/duplicate` | 201 |
 | POST | `/api/v1/cvs/:id/refresh-from-profile` | 200 |
 | GET | `/api/v1/cvs/:id` | 200 |
+| POST | `/api/v1/cvs/:id/ai-suggestions` | 200 |
 | PUT | `/api/v1/cvs/:id` | 200 |
 | DELETE | `/api/v1/cvs/:id` | 204 |
 | GET | `/api/v1/cvs/:id/pdf` | 200 |
@@ -31,6 +32,16 @@ The PDF and browser preview use different font families and coordinate systems: 
 
 Per-user PDF requests are limited to 10 per minute. At most four renders run at once; queued renders wait up to five seconds. User content is rendered as text and is never interpreted as markup.
 
-The current page edits CV-level settings and summary while previewing the saved profile-shaped content. Autosave is flushed when the user leaves the page and on page hide, using a keepalive request for JSON bodies smaller than 60 KB. A complete CV content editor is deferred; AI improvement and job tailoring remain placeholders.
+## AI improvement and tailoring
+
+`POST /api/v1/cvs/:id/ai-suggestions` accepts `{ "mode": "IMPROVE" | "TAILOR" }` and returns review suggestions only. It never writes the CV, increments its version, changes the profile, or stores model output. Applying selected suggestions in the page updates local CV state and saves through the existing versioned `PUT /api/v1/cvs/:id` autosave.
+
+The provider receives only the CV headline, summary, skills, role/company/description for experience, name/tech stack/description for projects, role/organisation/description for activities, and degree/major for education. TAILOR also sends the CV's job description, which must contain at least 30 nonblank characters. Email, phone, location, URLs, references, achievements, publications, certifications, and the person's name are excluded. The assembled payload is limited to 40 KB. Data is sent to the user's enabled providers and is not written to logs or usage rows.
+
+The model is instructed to preserve facts and language. Server validation accepts only summary, headline, skills order, and descriptions of existing experience, projects, and activities. It rejects unsupported paths, empty targets, unchanged or unsafe text, HTML-like tags, Markdown links, excess length, and newly introduced numbers, URLs, or email addresses. Skills must remain the same case-insensitive multiset. Invalid JSON is retried once, then returns `AI_INVALID_RESPONSE`; invalid individual suggestions are dropped and counted. The route is limited to six requests per user per minute and one concurrent request per user. Existing AI provider, request, daily usage, and fallback limits also apply.
+
+AI never changes the Career Profile. It only proposes changes to the selected CV, and the user reviews each suggestion before applying it.
+
+The current page autosaves edits when the user leaves and on page hide, using a keepalive request for JSON bodies smaller than 60 KB.
 
 Run `npm run cv:sample-pdf` in `backend/` to build the backend and render an English student CV, a mixed English and Bengali professional CV, and a long multi-page CV into `backend/tmp/`. The script prints each output path; these fixtures are development samples and are not used by the app.

@@ -39,6 +39,7 @@ export const cvApi = {
   create: (title) => apiFetch('/cvs', { method: 'POST', body: { title } }),
   duplicate: (id) => apiFetch(`/cvs/${encodeURIComponent(id)}/duplicate`, { method: 'POST' }),
   refresh: (id, version) => apiFetch(`/cvs/${encodeURIComponent(id)}/refresh-from-profile`, { method: 'POST', body: { version } }),
+  suggest: (id, mode) => apiFetch(`/cvs/${encodeURIComponent(id)}/ai-suggestions`, { method: 'POST', body: { mode } }),
   replace: (id, body, options = {}) => apiFetch(`/cvs/${encodeURIComponent(id)}`, { method: 'PUT', body, ...options }),
   remove: (id) => apiFetch(`/cvs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   download: (id) => apiDownload(`/cvs/${encodeURIComponent(id)}/pdf`),

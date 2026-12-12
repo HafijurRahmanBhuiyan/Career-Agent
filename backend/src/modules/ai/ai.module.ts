@@ -25,5 +25,6 @@ import { LlmProviderFactory } from './providers/llm-provider';
       inject: [AiNetworkService],
     },
   ],
+  exports: [AiService],
 })
 export class AiModule {}

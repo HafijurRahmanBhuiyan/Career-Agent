@@ -87,3 +87,10 @@ export class CvVersionDto {
   @Min(1)
   version!: number;
 }
+
+export class CvAiSuggestionsDto {
+  @ApiProperty({ enum: ['IMPROVE', 'TAILOR'] })
+  @IsDefined()
+  @IsIn(['IMPROVE', 'TAILOR'])
+  mode!: 'IMPROVE' | 'TAILOR';
+}

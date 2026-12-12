@@ -8,6 +8,8 @@ Phase 6 adds encrypted provider configuration and an internal routing layer. The
 
 `AiService.generate(userId, input)` is the internal generation entry point for later features. It checks per-user request and rolling 24-hour token limits, selects enabled keyed providers by priority, and uses LangChain chat adapters for OpenAI-compatible APIs and Anthropic, plus the Gemini REST API. The adapters use the guarded outbound fetch and disable library retries where applicable. The router owns bounded attempts, per-request and total timeouts, fallback, and a per-provider circuit breaker (three consecutive failures open it for 60 seconds; one trial is allowed after that).
 
+The CV suggestion feature uses generation features `cv-improve` and `cv-tailor`. It sends a minimized CV payload and optional job description for suggestions only; user-reviewed changes are saved through the CV API.
+
 Every provider attempt writes an `ai_usage_records` row with token counts (estimated from characters divided by four when the provider omits usage), latency, outcome, error code and request id. Prompts and responses are never persisted. Provider errors are reduced to internal codes before they reach logs or API responses.
 
 All outbound requests pass through the DNS and IP guard in `backend/src/modules/ai/net/`. It requires HTTPS except for explicitly enabled private development endpoints, rejects credentials, non-default ports and private/special-use addresses, pins the validated DNS address for the connection, disables redirects, sets timeouts, and caps response size. Built-in URLs are fixed; custom OpenAI-compatible URLs are checked both when saved and when called.

@@ -13,6 +13,7 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  ApiBody,
   ApiCookieAuth,
   ApiExtraModels,
   ApiHeader,
@@ -27,8 +28,9 @@ import { PinoLogger } from 'nestjs-pino';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/auth.types';
-import { CreateCvDto, CvReplaceDto, CvVersionDto } from './dto/cv.dto';
+import { CreateCvDto, CvAiSuggestionsDto, CvReplaceDto, CvVersionDto } from './dto/cv.dto';
 import { CvService } from './cv.service';
+import { CvAiService } from './cv-ai.service';
 import { safePdfFilename } from './pdf/filename';
 import { createCvPdf } from './pdf/renderer';
 import { RenderConcurrencyLimiter } from './pdf/render-concurrency-limiter';
@@ -41,6 +43,7 @@ import { handlePdfStreamError } from './pdf/stream-error';
 export class CvController {
   constructor(
     private readonly cvs: CvService,
+    private readonly cvAi: CvAiService,
     private readonly renders: RenderConcurrencyLimiter,
     private readonly logger: PinoLogger,
   ) {}
@@ -103,6 +106,38 @@ export class CvController {
   @ApiResponse({ status: 404, description: 'CV not found' })
   get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.cvs.get(user.id, id);
+  }
+
+  @Post(':id/ai-suggestions')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Return AI rewrite suggestions for a CV; does not modify the CV' })
+  @ApiBody({ type: CvAiSuggestionsDto })
+  @ApiHeader({ name: 'Origin', required: true })
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  @ApiOkResponse({
+    description: 'Suggestion list with server-sourced current values and CV version',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid mode, target job or CV payload size' })
+  @ApiResponse({ status: 404, description: 'CV not found' })
+  @ApiResponse({
+    status: 429,
+    description: 'Suggestion request limit reached or request already running',
+  })
+  @ApiResponse({ status: 502, description: 'AI response could not be parsed' })
+  @ApiResponse({ status: 422, description: 'AI provider is not configured' })
+  suggest(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CvAiSuggestionsDto,
+    @Req() request: FastifyRequest,
+  ) {
+    return this.cvAi.suggest(
+      user.id,
+      id,
+      body.mode,
+      typeof request.id === 'string' ? request.id : null,
+    );
   }
 
   @Put(':id')
