@@ -43,6 +43,12 @@ and CSRF checks. Provider API keys are accepted only on create/update and are
 write-only in responses. The provider test route accepts an empty body and sends
 only the server's fixed test message; there is no HTTP route for arbitrary prompts.
 
+All `/api/v1/jobs` routes require a session. Search derives profile data from
+`@CurrentUser()` and never accepts a user id. Saved-job reads, updates, and
+deletes are scoped to that session user; a foreign saved-job id returns 404.
+Writes also require Origin and CSRF checks. Save accepts only a provider source
+and external id; the server obtains the job snapshot from its cache.
+
 ## Rules for future modules
 
 - Every route is protected by default; opt out explicitly with `@Public()` and justify it.

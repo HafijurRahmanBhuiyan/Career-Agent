@@ -80,6 +80,20 @@ enum AiProviderStatus {
   ERROR
 }
 
+enum JobSource {
+  ADZUNA
+  ARBEITNOW
+  REMOTEOK
+}
+
+enum JobTrackingStatus {
+  SAVED
+  APPLIED
+  INTERVIEW
+  OFFER
+  REJECTED
+}
+
 model User {
   id               String            @id @default(uuid(7)) @db.Uuid
   googleSub        String            @unique @map("google_sub")
@@ -104,6 +118,7 @@ model User {
   profileLanguages ProfileLanguage[]
   aiProviderConfigs AiProviderConfig[]
   aiUsageRecords    AiUsageRecord[]
+  userJobs          UserJob[]
 
   @@map("users")
 }
@@ -311,4 +326,21 @@ model AiUsageRecord {
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("ai_usage_records")
+}
+
+model UserJob {
+  id         String            @id @default(uuid(7)) @db.Uuid
+  userId     String            @map("user_id") @db.Uuid
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source     JobSource
+  externalId String            @map("external_id") @db.VarChar(200)
+  snapshot   Json
+  status     JobTrackingStatus @default(SAVED)
+  notes      String            @default("") @db.Text
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([userId, source, externalId])
+  @@index([userId, status, updatedAt(sort: Desc)])
+  @@map("user_jobs")
 }

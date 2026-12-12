@@ -128,4 +128,29 @@ export class AppConfigService {
   get aiAllowPrivateBaseUrls(): boolean {
     return this.values.aiAllowPrivateBaseUrls;
   }
+
+  get adzunaAppId(): string | undefined {
+    return this.values.adzunaAppId;
+  }
+  get adzunaAppKey(): string | undefined {
+    return this.values.adzunaAppKey;
+  }
+  get jobsCacheTtlSeconds(): number {
+    return this.values.jobsCacheTtlSeconds;
+  }
+  get jobsRequestsPerMinute(): number {
+    return this.values.jobsRequestsPerMinute;
+  }
+  get jobsProviderTimeoutMs(): number {
+    return this.values.jobsProviderTimeoutMs;
+  }
+  get adzunaBaseUrl(): string {
+    return this.values.adzunaBaseUrl;
+  }
+  get arbeitnowBaseUrl(): string {
+    return this.values.arbeitnowBaseUrl;
+  }
+  get remoteokBaseUrl(): string {
+    return this.values.remoteokBaseUrl;
+  }
 }

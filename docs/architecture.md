@@ -1,6 +1,6 @@
 # Career Agent architecture
 
-## Current state (Phase 6)
+## Current state (Phase 7)
 
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
@@ -12,7 +12,7 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
-- Session-protected profile, CV and AI provider APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint.
+- Session-protected profile, CV, AI provider and job discovery APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots.
 
 ## Logging policy
 
@@ -21,6 +21,10 @@ HTTP logs use a header whitelist. Request logs retain request ID, method, path a
 ## AI providers
 
 Provider API keys are encrypted with AES-256-GCM and row-bound authenticated data. The internal AI service owns limits, bounded retries, fallback and a per-provider circuit breaker. Outbound HTTP validates DNS answers and pins the selected public address. Only the fixed provider test request is available over HTTP; generation remains an internal service call. See [AI providers](ai-providers.md) and [secret storage](secrets.md).
+
+## Job discovery
+
+The jobs module fetches public provider feeds on demand, caches normalized results in Redis, calculates deterministic profile matches, and stores only user-owned snapshots. It makes no AI calls or background jobs. See [job discovery](jobs.md).
 
 ## Target architecture
 

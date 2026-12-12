@@ -4,6 +4,27 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 const NODE_ENVS = ['development', 'test', 'production'] as const;
 const POSTGRES_PROTOCOLS = ['postgresql:', 'postgres:'] as const;
 const REDIS_PROTOCOLS = ['redis:', 'rediss:'] as const;
+export const ADZUNA_COUNTRIES = [
+  'gb',
+  'us',
+  'at',
+  'au',
+  'be',
+  'br',
+  'ca',
+  'ch',
+  'de',
+  'es',
+  'fr',
+  'in',
+  'it',
+  'mx',
+  'nl',
+  'nz',
+  'pl',
+  'sg',
+  'za',
+] as const;
 const ENCRYPTION_KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 const SENSITIVE_ENV_KEYS = [
   'DATABASE_URL',
@@ -115,8 +136,33 @@ const rawEnvSchema = z
     AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
     AI_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
     AI_ALLOW_PRIVATE_BASE_URLS: booleanWithDefault(false),
+    ADZUNA_APP_ID: z.string().trim().min(1).optional(),
+    ADZUNA_APP_KEY: z.string().trim().min(1).optional(),
+    JOBS_CACHE_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
+    JOBS_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
+    JOBS_PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+    ADZUNA_BASE_URL: z.string().url().optional(),
+    ARBEITNOW_BASE_URL: z.string().url().optional(),
+    REMOTEOK_BASE_URL: z.string().url().optional(),
   })
   .superRefine((env, ctx) => {
+    if ((env.ADZUNA_APP_ID === undefined) !== (env.ADZUNA_APP_KEY === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ADZUNA_APP_ID'],
+        message: 'both Adzuna credentials must be set together',
+      });
+    }
+    if (env.NODE_ENV === 'production') {
+      for (const key of ['ADZUNA_BASE_URL', 'ARBEITNOW_BASE_URL', 'REMOTEOK_BASE_URL'] as const) {
+        if (env[key] !== undefined)
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'provider URL overrides are not allowed in production',
+          });
+      }
+    }
     if (
       env.ENCRYPTION_KEYS === undefined ||
       env.ENCRYPTION_KEY_ID === undefined ||
@@ -229,6 +275,14 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   aiMaxAttempts: env.AI_MAX_ATTEMPTS,
   aiTotalTimeoutMs: env.AI_TOTAL_TIMEOUT_MS,
   aiAllowPrivateBaseUrls: env.AI_ALLOW_PRIVATE_BASE_URLS,
+  adzunaAppId: env.ADZUNA_APP_ID,
+  adzunaAppKey: env.ADZUNA_APP_KEY,
+  jobsCacheTtlSeconds: env.JOBS_CACHE_TTL_SECONDS,
+  jobsRequestsPerMinute: env.JOBS_REQUESTS_PER_MINUTE,
+  jobsProviderTimeoutMs: env.JOBS_PROVIDER_TIMEOUT_MS,
+  adzunaBaseUrl: env.ADZUNA_BASE_URL ?? 'https://api.adzuna.com/v1/api',
+  arbeitnowBaseUrl: env.ARBEITNOW_BASE_URL ?? 'https://www.arbeitnow.com/api/job-board-api',
+  remoteokBaseUrl: env.REMOTEOK_BASE_URL ?? 'https://remoteok.com/api',
 }));
 
 export type AppConfig = z.infer<typeof envSchema>;

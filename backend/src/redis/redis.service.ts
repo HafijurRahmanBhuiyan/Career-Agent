@@ -44,6 +44,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.underlying.set(key, value, 'EX', ttlSeconds);
   }
 
+  async get(key: string): Promise<string | null> {
+    return this.underlying.get(key);
+  }
+
   async getAndDelete(key: string): Promise<string | null> {
     const result: unknown = await this.underlying.eval(
       "local value = redis.call('GET', KEYS[1]) if value then redis.call('DEL', KEYS[1]) end return value",

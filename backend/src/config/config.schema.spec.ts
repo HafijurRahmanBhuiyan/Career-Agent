@@ -42,6 +42,14 @@ describe('loadConfig', () => {
       aiMaxAttempts: 3,
       aiTotalTimeoutMs: 60_000,
       aiAllowPrivateBaseUrls: false,
+      adzunaAppId: undefined,
+      adzunaAppKey: undefined,
+      jobsCacheTtlSeconds: 900,
+      jobsRequestsPerMinute: 20,
+      jobsProviderTimeoutMs: 8000,
+      adzunaBaseUrl: 'https://api.adzuna.com/v1/api',
+      arbeitnowBaseUrl: 'https://www.arbeitnow.com/api/job-board-api',
+      remoteokBaseUrl: 'https://remoteok.com/api',
     });
   });
 
@@ -182,6 +190,25 @@ describe('loadConfig', () => {
     expect(() =>
       loadConfig({ ...LOCAL_ENV, AI_REQUEST_TIMEOUT_MS: '30000', AI_TOTAL_TIMEOUT_MS: '20000' }),
     ).toThrow(/AI_TOTAL_TIMEOUT_MS/);
+  });
+
+  it('validates job-provider credentials, limits and development URL overrides', () => {
+    expect(() => loadConfig({ ...LOCAL_ENV, ADZUNA_APP_ID: 'id' })).toThrow(/ADZUNA_APP_ID/);
+    expect(() => loadConfig({ ...LOCAL_ENV, JOBS_CACHE_TTL_SECONDS: '59' })).toThrow(
+      /JOBS_CACHE_TTL_SECONDS/,
+    );
+    expect(() =>
+      loadConfig({ ...LOCAL_ENV, NODE_ENV: 'production', ADZUNA_BASE_URL: 'https://example.test' }),
+    ).toThrow(/ADZUNA_BASE_URL/);
+    const config = loadConfig({
+      ...LOCAL_ENV,
+      ADZUNA_APP_ID: 'id',
+      ADZUNA_APP_KEY: 'key',
+      ADZUNA_BASE_URL: 'http://127.0.0.1:9',
+    });
+    expect(config.adzunaAppId).toBe('id');
+    expect(config.adzunaAppKey).toBe('key');
+    expect(config.adzunaBaseUrl).toBe('http://127.0.0.1:9');
   });
 
   it('requires DATABASE_URL and REDIS_URL', () => {
