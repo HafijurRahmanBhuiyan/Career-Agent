@@ -1,4 +1,5 @@
-export type SafeHttpFailureCode = 'TIMEOUT' | 'UNAVAILABLE';
+export type SafeHttpFailureCode =
+  'TIMEOUT' | 'UNAVAILABLE' | 'NETWORK' | 'TOO_LARGE' | 'INVALID_RESPONSE';
 
 export class SafeHttpError extends Error {
   constructor(readonly code: SafeHttpFailureCode) {
@@ -30,12 +31,17 @@ function isTimeoutFailure(error: unknown): boolean {
   return false;
 }
 
-export async function safeFetch(url: URL, init: RequestInit, timeoutMs: number): Promise<Response> {
+export async function safeFetch(
+  url: URL,
+  init: RequestInit,
+  timeoutMs: number,
+  redirect: RequestRedirect = 'error',
+): Promise<Response> {
   try {
     return await fetch(url, {
       ...init,
       signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
+      redirect,
     });
   } catch (error) {
     throw new SafeHttpError(isTimeoutFailure(error) ? 'TIMEOUT' : 'UNAVAILABLE');
@@ -44,25 +50,29 @@ export async function safeFetch(url: URL, init: RequestInit, timeoutMs: number):
 
 export async function readJsonLimited(response: Response, maxBytes: number): Promise<unknown> {
   const type = response.headers.get('content-type')?.toLowerCase() ?? '';
-  if (!type.includes('application/json')) throw new SafeHttpError('UNAVAILABLE');
-  if (!response.body) throw new SafeHttpError('UNAVAILABLE');
-  try {
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > maxBytes) {
-        await reader.cancel();
-        throw new SafeHttpError('UNAVAILABLE');
-      }
-      chunks.push(part.value);
+  if (!type.includes('application/json')) throw new SafeHttpError('INVALID_RESPONSE');
+  if (!response.body) throw new SafeHttpError('INVALID_RESPONSE');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    let part: ReadableStreamReadResult<Uint8Array>;
+    try {
+      part = await reader.read();
+    } catch (error) {
+      throw new SafeHttpError(isTimeoutFailure(error) ? 'TIMEOUT' : 'NETWORK');
     }
+    if (part.done) break;
+    size += part.value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new SafeHttpError('TOO_LARGE');
+    }
+    chunks.push(part.value);
+  }
+  try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
-  } catch (error) {
-    if (error instanceof SafeHttpError) throw error;
-    throw new SafeHttpError(isTimeoutFailure(error) ? 'TIMEOUT' : 'UNAVAILABLE');
+  } catch {
+    throw new SafeHttpError('INVALID_RESPONSE');
   }
 }

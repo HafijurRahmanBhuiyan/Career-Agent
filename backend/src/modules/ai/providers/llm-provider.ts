@@ -21,6 +21,7 @@ export interface LlmGenerateResult {
   text: string;
   inputTokens?: number;
   outputTokens?: number;
+  finishReason?: string;
 }
 
 export interface LlmProvider {
@@ -71,6 +72,16 @@ function usage(result: {
   };
 }
 
+function metadataReason(
+  result: { response_metadata?: unknown },
+  field: string,
+): string | undefined {
+  const metadata = result.response_metadata;
+  if (typeof metadata !== 'object' || metadata === null || !(field in metadata)) return undefined;
+  const reason = (metadata as Record<string, unknown>)[field];
+  return typeof reason === 'string' ? reason : undefined;
+}
+
 const ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES = [
   'claude-opus-4-7',
   'claude-opus-4-8',
@@ -103,7 +114,13 @@ class OpenAICompatibleProvider implements LlmProvider {
       configuration: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
     });
     const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
-    return { text: resultText(result.content), ...usage(result) };
+    return {
+      text: resultText(result.content),
+      ...usage(result),
+      ...(metadataReason(result, 'finish_reason')
+        ? { finishReason: metadataReason(result, 'finish_reason') }
+        : {}),
+    };
   }
 }
 
@@ -126,7 +143,13 @@ class AnthropicProvider implements LlmProvider {
       clientOptions: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
     });
     const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
-    return { text: resultText(result.content), ...usage(result) };
+    return {
+      text: resultText(result.content),
+      ...usage(result),
+      ...(metadataReason(result, 'stop_reason')
+        ? { finishReason: metadataReason(result, 'stop_reason') }
+        : {}),
+    };
   }
 }
 
@@ -191,7 +214,10 @@ class GeminiProvider implements LlmProvider {
       });
     }
     const payload = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: unknown }> };
+        finishReason?: unknown;
+      }>;
       usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown };
     };
     const text = (payload.candidates?.[0]?.content?.parts ?? []).reduce<string>(
@@ -199,8 +225,10 @@ class GeminiProvider implements LlmProvider {
       '',
     );
     const usage = payload.usageMetadata;
+    const finishReason = payload.candidates?.[0]?.finishReason;
     return {
       text,
+      ...(typeof finishReason === 'string' ? { finishReason } : {}),
       ...(typeof usage?.promptTokenCount === 'number'
         ? { inputTokens: usage.promptTokenCount }
         : {}),

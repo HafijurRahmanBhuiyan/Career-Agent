@@ -21,7 +21,12 @@ function makeService(
     generate?: (
       id: string,
       signal?: AbortSignal,
-    ) => Promise<{ text: string; inputTokens?: number; outputTokens?: number }>;
+    ) => Promise<{
+      text: string;
+      inputTokens?: number;
+      outputTokens?: number;
+      finishReason?: string;
+    }>;
     requestLimit?: number;
     dailyTokens?: number;
     maxAttempts?: number;
@@ -47,6 +52,7 @@ function makeService(
   const prisma = {
     aiProviderConfig: {
       findMany: jest.fn().mockResolvedValue(configured),
+      findFirst: jest.fn().mockResolvedValue(configured[0] ?? null),
       update: jest.fn((args: Record<string, unknown>) => {
         updates.push(args);
         return Promise.resolve(args);
@@ -66,7 +72,11 @@ function makeService(
       generate: (input: { signal: AbortSignal }) =>
         options.generate
           ? options.generate(provider.id, input.signal)
-          : Promise.resolve({ text: 'answer', inputTokens: 3, outputTokens: 2 }),
+          : Promise.resolve({
+              text: 'answer',
+              inputTokens: 3,
+              outputTokens: 2,
+            }),
     })),
   };
   const config = {
@@ -150,6 +160,17 @@ async function runAnthropicTestCall(status: number, responseBody: unknown) {
 }
 
 describe('AiService', () => {
+  it('reports whether the user has an enabled provider key', async () => {
+    const configured = makeService();
+    const missing = makeService({ providers: [] });
+    await expect(configured.service.hasUsableProvider(userId)).resolves.toBe(true);
+    await expect(missing.service.hasUsableProvider(userId)).resolves.toBe(false);
+    expect(configured.prisma.aiProviderConfig.findFirst).toHaveBeenCalledWith({
+      where: { userId, enabled: true, apiKeyEnc: { not: null } },
+      select: { id: true },
+    });
+  });
+
   it('tries enabled keyed providers in priority order, falls through, and writes one content-free usage row per attempt', async () => {
     const { service, updates, usageRows, factory, prisma } = makeService({
       providers: [
@@ -177,13 +198,21 @@ describe('AiService', () => {
       generate: (id) =>
         id === 'first'
           ? Promise.reject(new AiProviderError('RATE_LIMITED'))
-          : Promise.resolve({ text: 'answer', inputTokens: 4, outputTokens: 2 }),
+          : Promise.resolve({
+              text: 'answer',
+              inputTokens: 4,
+              outputTokens: 2,
+              finishReason: 'stop',
+            }),
     });
 
     await expect(service.generate(userId, input)).resolves.toEqual({
       text: 'answer',
       inputTokens: 4,
       outputTokens: 2,
+      finishReason: 'stop',
+      providerKind: AiProviderKind.GROQ,
+      model: 'second-model',
     });
     expect(factory.create.mock.calls.map(([provider]) => provider.id)).toEqual(['first', 'second']);
     expect(prisma.aiProviderConfig.findMany).toHaveBeenCalledWith({
@@ -442,7 +471,13 @@ describe('AiService', () => {
     try {
       await expect(
         service.generate(userId, { ...input, requestId: 'request-123' }),
-      ).resolves.toEqual({ text: 'answer', inputTokens: 3, outputTokens: 2 });
+      ).resolves.toEqual({
+        text: 'answer',
+        inputTokens: 3,
+        outputTokens: 2,
+        providerKind: AiProviderKind.OPENAI,
+        model: 'first-model',
+      });
       expect(factory.create).toHaveBeenCalledTimes(1);
       expect(prisma.aiProviderConfig.update).toHaveBeenCalledTimes(1);
       expect(warning).toHaveBeenCalledWith('AI success bookkeeping failed requestId=request-123');

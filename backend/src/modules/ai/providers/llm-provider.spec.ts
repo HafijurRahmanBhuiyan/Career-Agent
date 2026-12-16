@@ -84,6 +84,51 @@ describe('LlmProviderFactory Gemini provider', () => {
 
 describe('provider adapters against local provider-shaped endpoints', () => {
   it.each([
+    [
+      AiProviderKind.GROQ,
+      {
+        choices: [{ message: { role: 'assistant', content: '{}' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 9, completion_tokens: 12 },
+      },
+      'length',
+    ],
+    [
+      AiProviderKind.ANTHROPIC,
+      {
+        content: [{ type: 'text', text: '{}' }],
+        stop_reason: 'max_tokens',
+        usage: { input_tokens: 9, output_tokens: 12 },
+      },
+      'max_tokens',
+    ],
+    [
+      AiProviderKind.GOOGLE_GEMINI,
+      {
+        candidates: [{ content: { parts: [{ text: '{}' }] }, finishReason: 'MAX_TOKENS' }],
+        usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 12 },
+      },
+      'MAX_TOKENS',
+    ],
+  ])('carries finish reason and output token count for %s', async (kind, body, finishReason) => {
+    await withLocalResponse(200, body, async (baseUrl) => {
+      const provider = localFactory().create(
+        {
+          id: 'finish-reason-provider',
+          kind,
+          baseUrl: kind === AiProviderKind.GOOGLE_GEMINI ? `${baseUrl}/v1beta` : baseUrl,
+          model: null,
+        },
+        'test-key',
+      );
+      await expect(provider.generate(callInput())).resolves.toMatchObject({
+        text: '{}',
+        outputTokens: 12,
+        finishReason,
+      });
+    });
+  });
+
+  it.each([
     [401, { type: 'error', error: { type: 'authentication_error' } }, 'AUTH_FAILED'],
     [404, { type: 'error', error: { type: 'not_found_error' } }, 'MODEL_NOT_FOUND'],
     [429, { type: 'error', error: { type: 'rate_limit_error' } }, 'RATE_LIMITED'],

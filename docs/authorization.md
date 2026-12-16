@@ -68,4 +68,6 @@ unknown state, expired state, and replayed state are rejected. Repository sync,
 selection, status, and disconnect are scoped to the session user. See
 [integrations](integrations.md).
 
+Repository analysis routes are also session-protected. Enqueue requests require the normal Origin and CSRF checks; the user id comes from the session, and repository/task ids are always resolved within that user's selected repositories or task rows. Foreign ids return 404. Task and analysis responses use `Cache-Control: no-store` and never include source contents or queue payloads. See [repository analysis](repo-analysis.md).
+
 See `docs/authentication.md` for the session and cookie design.

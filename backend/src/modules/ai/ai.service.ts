@@ -18,6 +18,11 @@ export interface AiGenerateInput {
   requestId?: string | null;
 }
 
+export interface AiGenerateResult extends LlmGenerateResult {
+  providerKind: AiProviderKind;
+  model: string;
+}
+
 interface UsageValues {
   inputTokens: number;
   outputTokens: number;
@@ -120,7 +125,16 @@ export class AiService {
     this.circuit = new CircuitBreaker();
   }
 
-  async generate(userId: string, input: AiGenerateInput): Promise<LlmGenerateResult> {
+  async hasUsableProvider(userId: string): Promise<boolean> {
+    return (
+      (await this.prisma.aiProviderConfig.findFirst({
+        where: { userId, enabled: true, apiKeyEnc: { not: null } },
+        select: { id: true },
+      })) !== null
+    );
+  }
+
+  async generate(userId: string, input: AiGenerateInput): Promise<AiGenerateResult> {
     this.enforceRequestLimit(userId);
     await this.enforceDailyLimit(userId);
     const candidates = await this.prisma.aiProviderConfig.findMany({
@@ -197,7 +211,7 @@ export class AiService {
         } catch {
           this.logger.warn(`AI success bookkeeping failed requestId=${input.requestId ?? 'none'}`);
         }
-        return result;
+        return { ...result, providerKind: candidate.kind, model };
       } catch (error) {
         const errorCode = mapProviderError(error);
         this.logProviderFailure(

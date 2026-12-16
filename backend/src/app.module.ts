@@ -12,6 +12,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { RepoAnalysisModule } from './modules/repo-analysis/repo-analysis.module';
+import { TaskQueueModule } from './modules/repo-analysis/task-queue.module';
 
 @Module({
   imports: [
@@ -32,6 +34,8 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     AiModule,
     JobsModule,
     IntegrationsModule,
+    TaskQueueModule,
+    RepoAnalysisModule,
   ],
 })
 export class AppModule {}

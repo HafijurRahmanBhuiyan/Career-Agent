@@ -151,6 +151,15 @@ const rawEnvSchema = z
     GITHUB_API_BASE_URL: z.string().url().optional(),
     OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
+    WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
+    RUN_WORKER_IN_API: booleanWithDefault(false),
+    ANALYSIS_MAX_FILES: z.coerce.number().int().min(1).max(30).default(12),
+    ANALYSIS_MAX_FILE_BYTES: z.coerce.number().int().min(1).default(40_000),
+    ANALYSIS_MAX_TOTAL_BYTES: z.coerce.number().int().min(1).default(120_000),
+    ANALYSIS_MAX_ACTIVE_TASKS_PER_USER: z.coerce.number().int().min(1).default(5),
+    ANALYSIS_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).default(5),
+    ANALYSIS_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(500).max(16_000).default(6_000),
+    TASK_QUEUE_PREFIX: z.string().min(1).max(100).default('career-agent'),
   })
   .superRefine((env, ctx) => {
     if ((env.ADZUNA_APP_ID === undefined) !== (env.ADZUNA_APP_KEY === undefined)) {
@@ -311,6 +320,15 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   githubApiBaseUrl: env.GITHUB_API_BASE_URL ?? 'https://api.github.com',
   oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
   githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
+  workerConcurrency: env.WORKER_CONCURRENCY,
+  runWorkerInApi: env.RUN_WORKER_IN_API,
+  analysisMaxFiles: env.ANALYSIS_MAX_FILES,
+  analysisMaxFileBytes: env.ANALYSIS_MAX_FILE_BYTES,
+  analysisMaxTotalBytes: env.ANALYSIS_MAX_TOTAL_BYTES,
+  analysisMaxActiveTasksPerUser: env.ANALYSIS_MAX_ACTIVE_TASKS_PER_USER,
+  analysisRequestsPerMinute: env.ANALYSIS_REQUESTS_PER_MINUTE,
+  analysisMaxOutputTokens: env.ANALYSIS_MAX_OUTPUT_TOKENS,
+  taskQueuePrefix: env.TASK_QUEUE_PREFIX,
 }));
 
 export type AppConfig = z.infer<typeof envSchema>;

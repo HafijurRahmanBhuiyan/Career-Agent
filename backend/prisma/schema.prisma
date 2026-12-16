@@ -107,6 +107,17 @@ enum JobTrackingStatus {
   REJECTED
 }
 
+enum TaskType {
+  REPO_ANALYSIS
+}
+
+enum TaskStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
 model User {
   id               String            @id @default(uuid(7)) @db.Uuid
   googleSub        String            @unique @map("google_sub")
@@ -134,6 +145,8 @@ model User {
   userJobs          UserJob[]
   oauthConnections  OAuthConnection[]
   githubRepos       GithubRepo[]
+  taskRuns          TaskRun[]
+  repoAnalyses      RepoAnalysis[]
 
   @@map("users")
 }
@@ -404,8 +417,49 @@ model GithubRepo {
   selected     Boolean         @default(false)
   selectedAt   DateTime?       @map("selected_at") @db.Timestamptz(3)
   syncedAt     DateTime        @map("synced_at") @db.Timestamptz(3)
+  analyses     RepoAnalysis[]
 
   @@unique([userId, githubRepoId])
   @@index([userId, selected])
   @@map("github_repos")
+}
+
+model TaskRun {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       TaskType
+  status     TaskStatus @default(QUEUED)
+  progress   Int        @default(0)
+  refId      String?    @map("ref_id") @db.Uuid
+  errorCode  String?    @map("error_code") @db.VarChar(40)
+  attempts   Int        @default(0)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt  DateTime?  @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime?  @map("finished_at") @db.Timestamptz(3)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, type, status])
+  @@map("task_runs")
+}
+
+model RepoAnalysis {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repoId       String         @unique @map("repo_id") @db.Uuid
+  repo         GithubRepo     @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  headSha      String         @map("head_sha") @db.VarChar(64)
+  result       Json
+  languages    Json
+  providerKind AiProviderKind @map("provider_kind")
+  model        String         @db.VarChar(120)
+  filesRead    Int            @map("files_read")
+  truncated    Boolean        @default(false)
+  analyzedAt   DateTime       @map("analyzed_at") @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("repo_analyses")
 }

@@ -1,6 +1,6 @@
 # Career Agent backend
 
-NestJS 12 + Fastify 5 API for Career Agent. Phase 2 adds local PostgreSQL/Redis infrastructure, Prisma, real readiness checks and integration tests on top of the Phase 1 skeleton. Authentication, sessions, queues, Redis-backed rate limiting and AI features are still out of scope.
+NestJS 12 + Fastify 5 API and BullMQ worker for Career Agent. The API uses PostgreSQL/Redis, session authentication, AI provider routing and user-owned integrations. Repository analysis runs in a separate background worker by default.
 
 ## Prerequisites
 
@@ -18,6 +18,8 @@ npm run infra:up
 npm run db:migrate:dev
 npm run start:dev
 ```
+
+In another terminal, run `npm run start:worker:dev` to process repository analysis jobs. `npm run start:worker` and `npm run start:worker:prod` are the standard and compiled worker entries. For local convenience only, `RUN_WORKER_IN_API=true` runs a worker inside the API process. Production should normally run API and worker separately. The worker uses the same database, Redis URL and `TASK_QUEUE_PREFIX` as the API. See [`docs/background-jobs.md`](../docs/background-jobs.md).
 
 Compose is always invoked with `--env-file .env` from `backend/`; it never reads the repository-root `.env`. PostgreSQL and Redis bind to `127.0.0.1` only.
 
@@ -81,6 +83,14 @@ All values are validated with zod at startup. The process exits with a readable 
 | `NONCE_TTL_SECONDS` | `300` | integer 30–900 |
 | `AUTH_RATE_LIMIT_MAX` | `10` | integer |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | `60000` | integer |
+| `WORKER_CONCURRENCY` | `2` | integer 1–10 |
+| `RUN_WORKER_IN_API` | `false` | `true` or `false`; development convenience |
+| `TASK_QUEUE_PREFIX` | `career-agent` | non-empty BullMQ key prefix |
+| `ANALYSIS_MAX_FILES` | `12` | integer 1–30 |
+| `ANALYSIS_MAX_FILE_BYTES` | `40000` | positive integer |
+| `ANALYSIS_MAX_TOTAL_BYTES` | `120000` | positive integer |
+| `ANALYSIS_MAX_ACTIVE_TASKS_PER_USER` | `5` | positive integer |
+| `ANALYSIS_REQUESTS_PER_MINUTE` | `5` | positive integer, per user |
 
 Only `backend/.env.example` belongs in Git. Never commit `backend/.env` or real secrets.
 

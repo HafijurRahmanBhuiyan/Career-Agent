@@ -171,4 +171,31 @@ export class AppConfigService {
   get githubRequestsPerMinute(): number {
     return this.values.githubRequestsPerMinute;
   }
+  get workerConcurrency(): number {
+    return this.values.workerConcurrency;
+  }
+  get runWorkerInApi(): boolean {
+    return this.values.runWorkerInApi;
+  }
+  get analysisMaxFiles(): number {
+    return this.values.analysisMaxFiles;
+  }
+  get analysisMaxFileBytes(): number {
+    return this.values.analysisMaxFileBytes;
+  }
+  get analysisMaxTotalBytes(): number {
+    return this.values.analysisMaxTotalBytes;
+  }
+  get analysisMaxActiveTasksPerUser(): number {
+    return this.values.analysisMaxActiveTasksPerUser;
+  }
+  get analysisRequestsPerMinute(): number {
+    return this.values.analysisRequestsPerMinute;
+  }
+  get analysisMaxOutputTokens(): number {
+    return this.values.analysisMaxOutputTokens;
+  }
+  get taskQueuePrefix(): string {
+    return this.values.taskQueuePrefix;
+  }
 }

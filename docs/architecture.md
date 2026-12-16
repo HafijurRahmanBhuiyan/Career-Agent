@@ -1,10 +1,11 @@
 # Career Agent architecture
 
-## Current state (Phase 7)
+## Current state (Phase 9)
 
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
 - REST API under `/api/v1` with URI versioning.
+- BullMQ `repo-analysis` queue, a separately runnable worker process, durable task status and grounded analysis of selected public GitHub repositories.
 - Validated environment configuration (zod) and a typed config service.
 - One JSON error envelope for every failure path.
 - Request IDs, structured logging with redaction, Helmet, strict CORS and per-IP rate limiting.
@@ -30,7 +31,7 @@ The jobs module fetches public provider feeds on demand, caches normalized resul
 
 ### Modular monolith
 
-One NestJS application with one module per domain: health, profile, CV, jobs, inbox, AI, integrations and so on. Modules communicate through explicit service interfaces, not microservices. The deployment unit is a single API process (or a small number of identical replicas). This keeps local development, transactions and debugging simple.
+One NestJS application with one module per domain: health, profile, CV, jobs, AI, integrations and so on. Modules communicate through explicit service interfaces, not microservices. The API and BullMQ worker are separate process entry points from the same application code; they share PostgreSQL and Redis and can scale independently. This keeps local development, transactions and debugging simple.
 
 ### HTTP surface and frontend integration
 
@@ -45,11 +46,12 @@ Google sign-in will be verified on the server (signature, `aud`, `iss`, `exp`, `
 ### Data and background work
 
 - PostgreSQL with Prisma is now the durable relational store. The first `User` model uses UUIDv7 ids, snake_case columns, enums and millisecond `timestamptz` values.
-- Redis is now a connected dependency used by the readiness probe. Session storage, shared rate-limit counters and BullMQ queues remain later-phase work.
-- BullMQ workers for long-running jobs such as CV generation, GitHub analysis and email sync come later.
+- Redis is a connected dependency used by the readiness probe and BullMQ queue. Queue health is separate from the readiness response.
+- Repository analysis is the first background consumer. Its task row is durable in PostgreSQL while its minimal `{ taskRunId }` payload is transient in Redis; the separate worker can scale independently of API processes.
 - Secrets and OAuth tokens will be encrypted at rest, only on the server.
 
 See `docs/database.md` for versions, migration conventions and local service commands.
+See `docs/background-jobs.md` and `docs/repo-analysis.md` for worker operations and analysis privacy/grounding.
 
 ### AI orchestration (later phase)
 
@@ -63,7 +65,7 @@ GitHub uses OAuth state and PKCE, stores tokens encrypted server-side, and expos
 
 The initial setup is a single API process with in-memory rate limiting and local PostgreSQL/Redis. It is designed for local development and small deployments, not for massive concurrency.
 
-1. **Single process** — current setup; one API replica with local PostgreSQL and Redis.
+1. **Local deployment** — current setup; API plus one repository-analysis worker with local PostgreSQL and Redis. `RUN_WORKER_IN_API=true` is available for development convenience.
 2. **Horizontal API replicas** — stateless API processes behind a load balancer, shared PostgreSQL and Redis, external session storage, rate limiting moved to Redis.
 3. **Read/write separation and caching** — read replicas, targeted caches, queue workers scaled independently from the API.
 4. **Multi-region and heavy load testing** — observability, capacity planning, load and failure testing before any large-scale claim.

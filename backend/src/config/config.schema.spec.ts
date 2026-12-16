@@ -56,6 +56,15 @@ describe('loadConfig', () => {
       githubApiBaseUrl: 'https://api.github.com',
       oauthStateTtlSeconds: 600,
       githubRequestsPerMinute: 12,
+      workerConcurrency: 2,
+      runWorkerInApi: false,
+      analysisMaxFiles: 12,
+      analysisMaxFileBytes: 40_000,
+      analysisMaxTotalBytes: 120_000,
+      analysisMaxActiveTasksPerUser: 5,
+      analysisRequestsPerMinute: 5,
+      analysisMaxOutputTokens: 6_000,
+      taskQueuePrefix: 'career-agent',
     });
   });
 
@@ -91,6 +100,53 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(ConfigurationError);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: 'not-a-number' })).toThrow(/PORT/);
+  });
+
+  it('validates worker and repository-analysis limits', () => {
+    const config = loadConfig({
+      ...LOCAL_ENV,
+      WORKER_CONCURRENCY: '4',
+      RUN_WORKER_IN_API: 'true',
+      ANALYSIS_MAX_FILES: '20',
+      ANALYSIS_MAX_FILE_BYTES: '50000',
+      ANALYSIS_MAX_TOTAL_BYTES: '200000',
+      ANALYSIS_MAX_ACTIVE_TASKS_PER_USER: '8',
+      ANALYSIS_REQUESTS_PER_MINUTE: '7',
+      ANALYSIS_MAX_OUTPUT_TOKENS: '12000',
+      TASK_QUEUE_PREFIX: 'test-prefix',
+    });
+    expect(config).toMatchObject({
+      workerConcurrency: 4,
+      runWorkerInApi: true,
+      analysisMaxFiles: 20,
+      analysisMaxFileBytes: 50_000,
+      analysisMaxTotalBytes: 200_000,
+      analysisMaxActiveTasksPerUser: 8,
+      analysisRequestsPerMinute: 7,
+      analysisMaxOutputTokens: 12_000,
+      taskQueuePrefix: 'test-prefix',
+    });
+    expect(() => loadConfig({ ...LOCAL_ENV, WORKER_CONCURRENCY: '11' })).toThrow(
+      /WORKER_CONCURRENCY/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ANALYSIS_MAX_FILES: '31' })).toThrow(
+      /ANALYSIS_MAX_FILES/,
+    );
+  });
+
+  it('bounds repository-analysis output tokens', () => {
+    expect(
+      loadConfig({ ...LOCAL_ENV, ANALYSIS_MAX_OUTPUT_TOKENS: '500' }).analysisMaxOutputTokens,
+    ).toBe(500);
+    expect(
+      loadConfig({ ...LOCAL_ENV, ANALYSIS_MAX_OUTPUT_TOKENS: '16000' }).analysisMaxOutputTokens,
+    ).toBe(16_000);
+    expect(() => loadConfig({ ...LOCAL_ENV, ANALYSIS_MAX_OUTPUT_TOKENS: '499' })).toThrow(
+      /ANALYSIS_MAX_OUTPUT_TOKENS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ANALYSIS_MAX_OUTPUT_TOKENS: '16001' })).toThrow(
+      /ANALYSIS_MAX_OUTPUT_TOKENS/,
+    );
   });
 
   it('rejects a wildcard WEB_ORIGIN', () => {

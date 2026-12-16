@@ -11,6 +11,9 @@ export class JobProviderError extends Error {
     this.name = 'JobProviderError';
   }
 }
+function safeProviderFailure(error: unknown): ProviderFailure {
+  return error instanceof SafeHttpError && error.code === 'TIMEOUT' ? 'TIMEOUT' : 'UNAVAILABLE';
+}
 export interface ProviderResult {
   jobs: NormalizedJob[];
   status: 'OK' | 'NOT_CONFIGURED';
@@ -81,14 +84,14 @@ async function requestJson(url: URL, timeout: number): Promise<unknown> {
       timeout,
     );
   } catch (e) {
-    throw new JobProviderError(e instanceof SafeHttpError ? e.code : 'UNAVAILABLE');
+    throw new JobProviderError(safeProviderFailure(e));
   }
   if (response.status === 429) throw new JobProviderError('RATE_LIMITED');
   if (!response.ok) throw new JobProviderError('UNAVAILABLE');
   try {
     return await readJsonLimited(response, MAX_BYTES);
   } catch (e) {
-    throw new JobProviderError(e instanceof SafeHttpError ? e.code : 'UNAVAILABLE');
+    throw new JobProviderError(safeProviderFailure(e));
   }
 }
 function normalizeText(s: string): string {

@@ -1,6 +1,6 @@
 # Database and local infrastructure
 
-The database schema includes authentication, the career profile, snapshot-based CV storage, AI provider configuration and usage, user-owned saved jobs, and GitHub OAuth connections and public repository snapshots alongside the PostgreSQL and Redis foundation.
+The database schema includes authentication, the career profile, snapshot-based CV storage, AI provider configuration and usage, user-owned saved jobs, GitHub OAuth connections and public repository snapshots, plus durable task and repository-analysis records alongside the PostgreSQL and Redis foundation.
 
 ## Versions
 
@@ -63,6 +63,7 @@ The schema is `backend/prisma/schema.prisma`. It defines the following models:
 - Phase 6 adds `AiProviderConfig` for encrypted, user-owned provider settings and `AiUsageRecord` for token/latency/outcome metadata. Provider deletion sets a usage record's provider reference to null; user deletion cascades both tables. Usage rows never store prompts or responses. Migration `add_ai_providers` must add the partial unique index for one built-in kind per user, case-insensitive unique display names, and the documented name/version/custom-URL CHECK constraints. Prisma does not represent those partial/function indexes or CHECK constraints in the schema.
 - Phase 7 adds `UserJob` in `user_jobs`, a user-owned normalized JSONB snapshot keyed by `(user_id, source, external_id)`. User deletion cascades. `20261212120000_add_user_jobs` adds the source/status enums, unique key, `(user_id, status, updated_at DESC)` index, and CHECK constraints requiring an object snapshot and notes no longer than 4000 characters. Snapshots survive provider-cache expiry; there is no global jobs table or search history.
 - Phase 8 adds `OAuthConnection` and `GithubRepo` in `oauth_connections` and `github_repos`. `20261213000000_add_oauth_github` adds OAuth provider/status enums, two audit actions, unique user/provider and provider/account keys, a user/selection index, cascading ownership, nonblank login/encrypted-token checks, and nonnegative repository counts. Access and refresh tokens are encrypted in the application before storage. GitHub repository ids are PostgreSQL `BIGINT` and are serialized as decimal strings in API responses.
+- Phase 9 adds `TaskRun` (`task_runs`) and `RepoAnalysis` (`repo_analyses`) in `20261214000000_add_tasks_and_repo_analysis`. Task rows belong to users, preserve fixed task type/status and progress/attempt timestamps, and reference the `github_repos` row by an unbound UUID `ref_id`. Repo analyses cascade from both user and repository, with one latest result per repository. The migration adds progress-range and object-result checks; task payloads remain in Redis and contain only the task id.
 
 Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraints live in the committed migration SQL and are asserted by integration tests. The profile migration adds:
 
