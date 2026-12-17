@@ -42,6 +42,8 @@ describe('loadConfig', () => {
       aiRequestTimeoutMs: 30_000,
       aiMaxAttempts: 3,
       aiTotalTimeoutMs: 60_000,
+      aiBatchRequestTimeoutMs: 90_000,
+      aiBatchTotalTimeoutMs: 180_000,
       aiAllowPrivateBaseUrls: false,
       adzunaAppId: undefined,
       adzunaAppKey: undefined,
@@ -263,6 +265,20 @@ describe('loadConfig', () => {
     expect(() =>
       loadConfig({ ...LOCAL_ENV, AI_REQUEST_TIMEOUT_MS: '30000', AI_TOTAL_TIMEOUT_MS: '20000' }),
     ).toThrow(/AI_TOTAL_TIMEOUT_MS/);
+    expect(() => loadConfig({ ...LOCAL_ENV, AI_BATCH_REQUEST_TIMEOUT_MS: '4999' })).toThrow(
+      /AI_BATCH_REQUEST_TIMEOUT_MS/,
+    );
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        AI_BATCH_REQUEST_TIMEOUT_MS: '90000',
+        AI_BATCH_TOTAL_TIMEOUT_MS: '89999',
+      }),
+    ).toThrow(/AI_BATCH_TOTAL_TIMEOUT_MS/);
+    expect(loadConfig({ ...LOCAL_ENV, AI_BATCH_REQUEST_TIMEOUT_MS: '40000' })).toMatchObject({
+      aiBatchRequestTimeoutMs: 40_000,
+      aiBatchTotalTimeoutMs: 180_000,
+    });
   });
 
   it('validates job-provider credentials, limits and development URL overrides', () => {

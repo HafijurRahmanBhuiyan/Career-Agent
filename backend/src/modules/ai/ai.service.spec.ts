@@ -20,6 +20,7 @@ function makeService(
     generate?: (
       id: string,
       signal?: AbortSignal,
+      input?: { reasoningEffort?: 'low' | 'default' },
     ) => Promise<{
       text: string;
       inputTokens?: number;
@@ -69,9 +70,9 @@ function makeService(
   const encryption = { decrypt: jest.fn().mockReturnValue('secret-key') };
   const factory = {
     create: jest.fn((provider: { id: string }) => ({
-      generate: (input: { signal: AbortSignal }) =>
+      generate: (input: { signal: AbortSignal; reasoningEffort?: 'low' | 'default' }) =>
         options.generate
-          ? options.generate(provider.id, input.signal)
+          ? options.generate(provider.id, input.signal, input)
           : Promise.resolve({
               text: 'answer',
               inputTokens: 3,
@@ -88,6 +89,8 @@ function makeService(
       aiRequestTimeoutMs: options.requestTimeoutMs ?? 30_000,
       aiMaxAttempts: options.maxAttempts ?? 3,
       aiTotalTimeoutMs: options.totalTimeoutMs ?? 60_000,
+      aiBatchRequestTimeoutMs: 90_000,
+      aiBatchTotalTimeoutMs: 180_000,
     },
   };
   let redisCount = 0;
@@ -612,6 +615,77 @@ describe('AiService', () => {
     expect(caught).toMatchObject({ code: 'AI_UNAVAILABLE' });
     expect(JSON.stringify((caught as ApiErrorException).details)).toContain('TIMEOUT');
     expect(timed.usageRows).toHaveLength(1);
+  });
+
+  it('allows a 40-second batch response but keeps interactive requests at 30 seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      const timeoutSpy = jest.spyOn(global, 'setTimeout');
+      let batchAbortAt: number | undefined;
+      let batchFailure: unknown;
+      const delayedProvider = (_id: string, signal?: AbortSignal) =>
+        new Promise<{ text: string }>((resolve, reject) => {
+          const timer = setTimeout(() => resolve({ text: 'slow answer' }), 40_000);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              batchAbortAt = Date.now();
+              clearTimeout(timer);
+              reject(
+                signal.reason instanceof Error ? signal.reason : new Error('Provider aborted'),
+              );
+            },
+            { once: true },
+          );
+        });
+      let batchReasoningEffort: 'low' | 'default' | undefined;
+      const batch = makeService({
+        generate: (id, signal, call) => {
+          batchReasoningEffort = call?.reasoningEffort;
+          return delayedProvider(id, signal);
+        },
+      });
+      const batchRequest = batch.service.generate(userId, {
+        ...input,
+        timeoutMs: 90_000,
+        totalTimeoutMs: 180_000,
+        reasoningEffort: 'low',
+      });
+      const batchOutcome = batchRequest.then(
+        () => 'success',
+        (error: unknown) => {
+          batchFailure = error;
+          return 'failed';
+        },
+      );
+      let batchOutcomeState: string | undefined;
+      void batchOutcome.then((state) => {
+        batchOutcomeState = state;
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(timeoutSpy.mock.calls.map(([, delay]) => delay)).toEqual(
+        expect.arrayContaining([40_000, 90_000, 180_000]),
+      );
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(batchAbortAt).toBeUndefined();
+      expect(batchOutcomeState).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(batchFailure).toBeUndefined();
+      await expect(batchRequest).resolves.toMatchObject({ text: 'slow answer' });
+      expect(batchReasoningEffort).toBe('low');
+
+      const interactive = makeService({ generate: delayedProvider });
+      const interactiveRequest = interactive.service.generate(userId, input);
+      const interactiveExpectation = expect(interactiveRequest).rejects.toMatchObject({
+        code: 'AI_UNAVAILABLE',
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(30_000);
+      await interactiveExpectation;
+      expect(interactive.usageRows[0]).toMatchObject({ errorCode: 'TIMEOUT', success: false });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

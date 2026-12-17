@@ -121,12 +121,20 @@ export class AppConfigService {
     return this.values.aiRequestTimeoutMs;
   }
 
+  get aiBatchRequestTimeoutMs(): number {
+    return this.values.aiBatchRequestTimeoutMs;
+  }
+
   get aiMaxAttempts(): number {
     return this.values.aiMaxAttempts;
   }
 
   get aiTotalTimeoutMs(): number {
     return this.values.aiTotalTimeoutMs;
+  }
+
+  get aiBatchTotalTimeoutMs(): number {
+    return this.values.aiBatchTotalTimeoutMs;
   }
 
   get aiAllowPrivateBaseUrls(): boolean {

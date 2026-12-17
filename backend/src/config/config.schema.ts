@@ -137,6 +137,8 @@ const rawEnvSchema = z
     AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
     AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
     AI_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+    AI_BATCH_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300_000).default(90_000),
+    AI_BATCH_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300_000).default(180_000),
     AI_ALLOW_PRIVATE_BASE_URLS: booleanWithDefault(false),
     ADZUNA_APP_ID: z.string().trim().min(1).optional(),
     ADZUNA_APP_KEY: z.string().trim().min(1).optional(),
@@ -212,6 +214,14 @@ const rawEnvSchema = z
         code: 'custom',
         path: ['AI_TOTAL_TIMEOUT_MS'],
         message: 'must be at least AI_REQUEST_TIMEOUT_MS',
+      });
+    }
+
+    if (env.AI_BATCH_TOTAL_TIMEOUT_MS < env.AI_BATCH_REQUEST_TIMEOUT_MS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_BATCH_TOTAL_TIMEOUT_MS'],
+        message: 'must be at least AI_BATCH_REQUEST_TIMEOUT_MS',
       });
     }
 
@@ -315,6 +325,8 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
   aiMaxAttempts: env.AI_MAX_ATTEMPTS,
   aiTotalTimeoutMs: env.AI_TOTAL_TIMEOUT_MS,
+  aiBatchRequestTimeoutMs: env.AI_BATCH_REQUEST_TIMEOUT_MS,
+  aiBatchTotalTimeoutMs: env.AI_BATCH_TOTAL_TIMEOUT_MS,
   aiAllowPrivateBaseUrls: env.AI_ALLOW_PRIVATE_BASE_URLS,
   adzunaAppId: env.ADZUNA_APP_ID,
   adzunaAppKey: env.ADZUNA_APP_KEY,

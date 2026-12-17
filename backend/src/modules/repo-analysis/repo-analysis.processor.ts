@@ -433,6 +433,9 @@ export class RepoAnalysisProcessor {
         messages: requestMessages,
         temperature: 0.2,
         maxTokens: this.config.analysisMaxOutputTokens,
+        timeoutMs: this.config.aiBatchRequestTimeoutMs,
+        totalTimeoutMs: this.config.aiBatchTotalTimeoutMs,
+        reasoningEffort: 'low',
       });
       const validation = validateAnalysisDetailed(response.text, signals, source);
       const finishReason = response.finishReason?.toLowerCase();

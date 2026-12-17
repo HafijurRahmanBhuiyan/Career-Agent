@@ -14,6 +14,7 @@ export interface LlmGenerateInput {
   model: string;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: 'low' | 'default';
   signal: AbortSignal;
 }
 
@@ -103,6 +104,8 @@ const ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES = [
   'claude-mythos-preview',
 ];
 
+const GROQ_GPT_OSS_LOW_REASONING_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
+
 function anthropicModelSupportsTemperature(model: string): boolean {
   return !ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES.some((prefix) => model.startsWith(prefix));
 }
@@ -114,6 +117,7 @@ class OpenAICompatibleProvider implements LlmProvider {
     private readonly network: AiNetworkService,
     private readonly defaultTemperature?: number,
     private readonly rateLimitSink?: RateLimitSink,
+    private readonly isGroqHost = false,
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
@@ -122,6 +126,11 @@ class OpenAICompatibleProvider implements LlmProvider {
       model: input.model,
       temperature: input.temperature ?? this.defaultTemperature ?? 0,
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+      ...(this.isGroqHost &&
+      input.reasoningEffort === 'low' &&
+      GROQ_GPT_OSS_LOW_REASONING_MODELS.includes(input.model)
+        ? { modelKwargs: { reasoning_effort: 'low' } }
+        : {}),
       maxRetries: 0,
       configuration: {
         baseURL: this.baseUrl,
@@ -204,6 +213,7 @@ class GeminiProvider implements LlmProvider {
         generationConfig: {
           temperature: input.temperature ?? 0,
           ...(input.maxTokens === undefined ? {} : { maxOutputTokens: input.maxTokens }),
+          ...geminiThinkingConfig(model, input.reasoningEffort),
         },
       }),
     });
@@ -259,6 +269,30 @@ class GeminiProvider implements LlmProvider {
   }
 }
 
+const GEMINI_3_LOW_THINKING_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-3-pro-preview',
+];
+
+function geminiThinkingConfig(
+  model: string,
+  reasoningEffort: LlmGenerateInput['reasoningEffort'],
+): Record<string, unknown> {
+  if (reasoningEffort !== 'low') return {};
+  if (GEMINI_3_LOW_THINKING_MODELS.includes(model)) {
+    return { thinkingConfig: { thinkingLevel: 'low' } };
+  }
+  if (model === 'gemini-2.5-flash-lite' || model === 'gemini-2.5-flash-lite-preview') {
+    return { thinkingConfig: { thinkingBudget: 1024 } };
+  }
+  return {};
+}
+
 export class LlmProviderFactory {
   constructor(private readonly network: AiNetworkService) {}
 
@@ -285,6 +319,19 @@ export class LlmProviderFactory {
     }
     const baseUrl = provider.baseUrl ?? builtinProvider(provider.kind)?.baseUrl;
     if (baseUrl === undefined) throw new AiProviderError('BLOCKED_URL');
-    return new OpenAICompatibleProvider(apiKey, baseUrl, this.network, undefined, rateLimitSink);
+    let isGroqHost = false;
+    try {
+      isGroqHost = new URL(baseUrl).hostname.toLowerCase() === 'api.groq.com';
+    } catch {
+      isGroqHost = false;
+    }
+    return new OpenAICompatibleProvider(
+      apiKey,
+      baseUrl,
+      this.network,
+      undefined,
+      rateLimitSink,
+      isGroqHost,
+    );
   }
 }

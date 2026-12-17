@@ -16,6 +16,9 @@ export interface AiGenerateInput {
   messages: LlmMessage[];
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
+  totalTimeoutMs?: number;
+  reasoningEffort?: 'low' | 'default';
   requestId?: string | null;
 }
 
@@ -140,12 +143,26 @@ export class AiService {
     }
 
     const startAt = Date.now();
+    const totalTimeoutMs = Math.max(
+      1,
+      Math.min(
+        input.totalTimeoutMs ?? this.config.config.aiTotalTimeoutMs,
+        this.config.config.aiBatchTotalTimeoutMs,
+      ),
+    );
+    const requestTimeoutMs = Math.max(
+      1,
+      Math.min(
+        input.timeoutMs ?? this.config.config.aiRequestTimeoutMs,
+        this.config.config.aiBatchRequestTimeoutMs,
+      ),
+    );
     const attemptErrorCodes: AiProviderErrorCode[] = [];
     let attempts = 0;
     for (const candidate of candidates) {
       if (attempts >= this.config.config.aiMaxAttempts) break;
       if (!this.circuit.allow(candidate.id)) continue;
-      const remaining = this.config.config.aiTotalTimeoutMs - (Date.now() - startAt);
+      const remaining = totalTimeoutMs - (Date.now() - startAt);
       if (remaining <= 0) {
         attemptErrorCodes.push('TIMEOUT');
         break;
@@ -154,7 +171,7 @@ export class AiService {
       const attemptStarted = Date.now();
       const attemptController = new AbortController();
       const totalController = new AbortController();
-      const attemptTimeout = Math.min(this.config.config.aiRequestTimeoutMs, remaining);
+      const attemptTimeout = Math.min(requestTimeoutMs, remaining);
       const attemptTimer = setTimeout(
         () => attemptController.abort(new DOMException('Timed out', 'TimeoutError')),
         attemptTimeout,
@@ -180,6 +197,9 @@ export class AiService {
             model,
             ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
             ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+            ...(input.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: input.reasoningEffort }),
             signal,
           }),
           signal,

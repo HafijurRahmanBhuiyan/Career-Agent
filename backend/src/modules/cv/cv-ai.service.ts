@@ -320,6 +320,7 @@ export class CvAiService {
           messages,
           temperature: 0.3,
           maxTokens: 3000,
+          reasoningEffort: 'low',
           requestId,
         });
         parsed = parseSuggestionReply(generated.text);

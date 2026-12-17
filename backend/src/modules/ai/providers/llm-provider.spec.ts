@@ -281,6 +281,32 @@ describe('provider adapters against local provider-shaped endpoints', () => {
     },
   );
 
+  it.each([
+    ['gemini-3.8-flash', { thinkingLevel: 'low' }],
+    ['gemini-2.5-flash-lite', { thinkingBudget: 1024 }],
+  ])('adds only the documented low-thinking config for %s', async (model, thinkingConfig) => {
+    const body = await captureProviderBody({
+      kind: AiProviderKind.GOOGLE_GEMINI,
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model,
+      reasoningEffort: 'low',
+    });
+    expect(body).toHaveProperty('generationConfig.thinkingConfig', thinkingConfig);
+  });
+
+  it.each(['gemini-3.1-flash-lite-image', 'gemini-2.5-pro', 'gemini-unknown'])(
+    'omits thinking config for unsupported Gemini model %s',
+    async (model) => {
+      const body = await captureProviderBody({
+        kind: AiProviderKind.GOOGLE_GEMINI,
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        model,
+        reasoningEffort: 'low',
+      });
+      expect(body.generationConfig).not.toHaveProperty('thinkingConfig');
+    },
+  );
+
   it('carries Gemini HTTP and Google status on mapped provider errors', async () => {
     await withLocalResponse(404, { error: { status: 'NOT_FOUND' } }, async (baseUrl) => {
       const provider = localFactory().create(
@@ -298,6 +324,50 @@ describe('provider adapters against local provider-shaped endpoints', () => {
         providerStatus: 'NOT_FOUND',
       });
     });
+  });
+});
+
+describe('LlmProviderFactory Groq reasoning effort', () => {
+  it('adds low reasoning effort only for Groq GPT-OSS requests on the exact Groq host', async () => {
+    const groq = await captureProviderBody({
+      kind: AiProviderKind.GROQ,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'openai/gpt-oss-120b',
+      reasoningEffort: 'low',
+    });
+    expect(groq).toHaveProperty('reasoning_effort', 'low');
+
+    const otherHost = await captureProviderBody({
+      kind: AiProviderKind.GROQ,
+      baseUrl: 'https://api.groq.com.evil.example/openai/v1',
+      model: 'openai/gpt-oss-120b',
+      reasoningEffort: 'low',
+    });
+    expect(otherHost).not.toHaveProperty('reasoning_effort');
+
+    const otherModel = await captureProviderBody({
+      kind: AiProviderKind.GROQ,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'llama-3.3-70b-versatile',
+      reasoningEffort: 'low',
+    });
+    expect(otherModel).not.toHaveProperty('reasoning_effort');
+
+    const unverifiedGptOssVariant = await captureProviderBody({
+      kind: AiProviderKind.GROQ,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'openai/gpt-oss-safeguard-20b',
+      reasoningEffort: 'low',
+    });
+    expect(unverifiedGptOssVariant).not.toHaveProperty('reasoning_effort');
+
+    const otherProvider = await captureProviderBody({
+      kind: AiProviderKind.OPENAI,
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'openai/gpt-oss-120b',
+      reasoningEffort: 'low',
+    });
+    expect(otherProvider).not.toHaveProperty('reasoning_effort');
   });
 });
 
@@ -324,6 +394,58 @@ function localFactory() {
       Promise.resolve([{ address: hostname, family: 4 }]),
     ),
   );
+}
+
+async function captureProviderBody(input: {
+  kind: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  reasoningEffort?: 'low' | 'default';
+}): Promise<Record<string, unknown>> {
+  let requestBody: Record<string, unknown> | undefined;
+  const fetch = jest.fn((_url: string | URL, init?: RequestInit): Promise<Response> => {
+    if (typeof init?.body !== 'string') throw new Error('Fake request body was not JSON text');
+    requestBody = JSON.parse(init.body) as Record<string, unknown>;
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          id: 'fake-completion',
+          object: 'chat.completion',
+          created: 1,
+          model: input.model,
+          choices: [
+            { index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' },
+          ],
+          usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+  });
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/db',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+    GOOGLE_CLIENT_ID: 'test-client',
+    ENCRYPTION_KEYS: JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') }),
+    ENCRYPTION_KEY_ID: 'test',
+  });
+  const network = new AiNetworkService(
+    { config } as AppConfigService,
+    () => Promise.resolve([{ address: '8.8.8.8', family: 4 }]),
+    fetch as never,
+  );
+  const provider = new LlmProviderFactory(network).create(
+    { id: 'test-provider', ...input },
+    'test-key',
+  );
+  await provider.generate({
+    ...callInput(),
+    model: input.model,
+    ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+  });
+  if (!requestBody) throw new Error('Fake provider request was not captured');
+  return requestBody;
 }
 
 async function callLocalProvider(
