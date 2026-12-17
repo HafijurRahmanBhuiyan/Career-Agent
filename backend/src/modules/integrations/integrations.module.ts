@@ -11,6 +11,6 @@ import { OAuthStateService } from './oauth-state.service';
   imports: [AuthModule, SecretsModule],
   controllers: [GithubController],
   providers: [GithubService, OAuthConnectionService, OAuthFlashService, OAuthStateService],
-  exports: [OAuthConnectionService],
+  exports: [OAuthConnectionService, OAuthFlashService, OAuthStateService],
 })
 export class IntegrationsModule {}

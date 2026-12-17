@@ -48,6 +48,77 @@ export class OAuthConnectionService {
     });
   }
 
+  findLinkedin(userId: string) {
+    return this.prisma.oAuthConnection.findUnique({
+      where: { userId_provider: { userId, provider: 'LINKEDIN' } },
+      select: {
+        id: true,
+        userId: true,
+        providerAccountId: true,
+        providerLogin: true,
+        avatarUrl: true,
+        scopes: true,
+        accessTokenEnc: true,
+        refreshTokenEnc: true,
+        accessExpiresAt: true,
+        status: true,
+        lastUsedAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  findLinkedinAccount(providerAccountId: string) {
+    return this.prisma.oAuthConnection.findUnique({
+      where: { provider_providerAccountId: { provider: 'LINKEDIN', providerAccountId } },
+      select: { id: true, userId: true },
+    });
+  }
+
+  async saveLinkedin(
+    userId: string,
+    account: { sub: string; name: string; picture: string | null },
+    scopes: string[],
+    accessToken: string,
+    expiresIn: number,
+  ) {
+    const existing = await this.prisma.oAuthConnection.findUnique({
+      where: { userId_provider: { userId, provider: 'LINKEDIN' } },
+      select: { id: true },
+    });
+    const id = existing?.id ?? uuidv7();
+    const accessTokenEnc = this.encryption.encrypt(accessToken, tokenContext(userId, id));
+    const accessExpiresAt = new Date(Date.now() + expiresIn * 1000);
+    return this.prisma.oAuthConnection.upsert({
+      where: { userId_provider: { userId, provider: 'LINKEDIN' } },
+      create: {
+        id,
+        userId,
+        provider: 'LINKEDIN',
+        providerAccountId: account.sub,
+        providerLogin: account.name.slice(0, 100),
+        avatarUrl: account.picture,
+        scopes,
+        accessTokenEnc,
+        refreshTokenEnc: null,
+        accessExpiresAt,
+        status: 'ACTIVE',
+      },
+      update: {
+        providerAccountId: account.sub,
+        providerLogin: account.name.slice(0, 100),
+        avatarUrl: account.picture,
+        scopes,
+        accessTokenEnc,
+        refreshTokenEnc: null,
+        accessExpiresAt,
+        status: 'ACTIVE',
+        lastUsedAt: null,
+      },
+      select: { id: true, userId: true, providerAccountId: true },
+    });
+  }
+
   findGithubAccount(providerAccountId: string) {
     return this.prisma.oAuthConnection.findUnique({
       where: { provider_providerAccountId: { provider: 'GITHUB', providerAccountId } },
@@ -119,6 +190,13 @@ export class OAuthConnectionService {
     });
   }
 
+  async markLinkedinNeedsReauth(userId: string): Promise<void> {
+    await this.prisma.oAuthConnection.updateMany({
+      where: { userId, provider: 'LINKEDIN' },
+      data: { status: 'NEEDS_REAUTH' },
+    });
+  }
+
   async markUsed(id: string): Promise<void> {
     await this.prisma.oAuthConnection.update({
       where: { id },
@@ -140,6 +218,16 @@ export class OAuthConnectionService {
     }
     await this.prisma.oAuthConnection.delete({ where: { id: connection.id } });
     return { id: connection.id, accessToken };
+  }
+
+  async deleteLinkedin(userId: string): Promise<{ id: string } | null> {
+    const connection = await this.prisma.oAuthConnection.findUnique({
+      where: { userId_provider: { userId, provider: 'LINKEDIN' } },
+      select: { id: true },
+    });
+    if (!connection) return null;
+    await this.prisma.oAuthConnection.delete({ where: { id: connection.id } });
+    return { id: connection.id };
   }
 
   isUniqueAccountConflict(error: unknown): boolean {

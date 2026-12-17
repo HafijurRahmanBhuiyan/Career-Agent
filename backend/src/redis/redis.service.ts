@@ -73,6 +73,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return { count, ttl };
   }
 
+  async decrementFixedWindow(key: string): Promise<void> {
+    await this.underlying.eval(
+      "local count = redis.call('DECR', KEYS[1]); if count <= 0 then redis.call('DEL', KEYS[1]) end; return count",
+      1,
+      key,
+    );
+  }
+
   async peekFixedWindow(key: string): Promise<{ count: number; ttl: number }> {
     const [value, ttl] = await Promise.all([this.underlying.get(key), this.underlying.ttl(key)]);
     return { count: value === null ? 0 : Math.max(0, Number(value) || 0), ttl: Math.max(0, ttl) };

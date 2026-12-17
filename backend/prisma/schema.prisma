@@ -25,6 +25,9 @@ enum AuditAction {
   SESSION_LIMIT_REVOKED
   INTEGRATION_CONNECTED
   INTEGRATION_DISCONNECTED
+  LINKEDIN_POST_APPROVED
+  LINKEDIN_POST_PUBLISHED
+  LINKEDIN_POST_PUBLISH_FAILED
 }
 
 enum OAuthProvider {
@@ -118,6 +121,14 @@ enum TaskStatus {
   FAILED
 }
 
+enum LinkedInPostStatus {
+  DRAFT
+  APPROVED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
 model User {
   id               String            @id @default(uuid(7)) @db.Uuid
   googleSub        String            @unique @map("google_sub")
@@ -148,6 +159,7 @@ model User {
   githubRepos       GithubRepo[]
   taskRuns          TaskRun[]
   repoAnalyses      RepoAnalysis[]
+  linkedinPosts     LinkedInPost[]
 
   @@map("users")
 }
@@ -405,6 +417,27 @@ model OAuthConnection {
   @@unique([userId, provider])
   @@unique([provider, providerAccountId])
   @@map("oauth_connections")
+}
+
+model LinkedInPost {
+  id              String             @id @default(uuid(7)) @db.Uuid
+  userId          String             @map("user_id") @db.Uuid
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content         String             @db.Text
+  contentHash     String             @map("content_hash") @db.VarChar(64)
+  status          LinkedInPostStatus @default(DRAFT)
+  approvedHash    String?            @map("approved_hash") @db.VarChar(64)
+  approvedAt      DateTime?          @map("approved_at") @db.Timestamptz(3)
+  publishedAt     DateTime?          @map("published_at") @db.Timestamptz(3)
+  linkedinPostUrn String?            @map("linkedin_post_urn") @db.VarChar(200)
+  errorCode       String?            @map("error_code") @db.VarChar(40)
+  version         Int                @default(1)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, status])
+  @@map("linkedin_posts")
 }
 
 model GithubRepo {

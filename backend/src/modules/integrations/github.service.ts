@@ -150,7 +150,7 @@ export class GithubService {
         this.config.githubClientId!,
         redirectUri,
         created.state,
-        created.codeChallenge,
+        created.codeChallenge!,
       ),
     };
   }

@@ -177,6 +177,24 @@ export class AppConfigService {
   get githubApiBaseUrl(): string {
     return this.values.githubApiBaseUrl;
   }
+  get linkedinClientId(): string | undefined {
+    return this.values.linkedinClientId;
+  }
+  get linkedinClientSecret(): string | undefined {
+    return this.values.linkedinClientSecret;
+  }
+  get linkedinOauthBaseUrl(): string {
+    return this.values.linkedinOauthBaseUrl;
+  }
+  get linkedinApiBaseUrl(): string {
+    return this.values.linkedinApiBaseUrl;
+  }
+  get linkedinApiVersion(): string {
+    return this.values.linkedinApiVersion;
+  }
+  get linkedinPublishesPerHour(): number {
+    return this.values.linkedinPublishesPerHour;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

@@ -57,6 +57,12 @@ describe('loadConfig', () => {
       githubClientSecret: undefined,
       githubOauthBaseUrl: 'https://github.com',
       githubApiBaseUrl: 'https://api.github.com',
+      linkedinClientId: undefined,
+      linkedinClientSecret: undefined,
+      linkedinOauthBaseUrl: 'https://www.linkedin.com',
+      linkedinApiBaseUrl: 'https://api.linkedin.com',
+      linkedinApiVersion: '202611',
+      linkedinPublishesPerHour: 5,
       oauthStateTtlSeconds: 600,
       githubRequestsPerMinute: 12,
       workerConcurrency: 2,
@@ -332,6 +338,42 @@ describe('loadConfig', () => {
     expect(config.githubApiBaseUrl).toBe('http://127.0.0.1:9998');
     expect(config.oauthStateTtlSeconds).toBe(300);
     expect(config.githubRequestsPerMinute).toBe(20);
+  });
+
+  it('validates LinkedIn credentials, version, rate limit, and non-production URL overrides', () => {
+    expect(() => loadConfig({ ...LOCAL_ENV, LINKEDIN_CLIENT_ID: 'client-id' })).toThrow(
+      /LINKEDIN_CLIENT_ID/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, LINKEDIN_API_VERSION: '2026-11' })).toThrow(
+      /LINKEDIN_API_VERSION/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, LINKEDIN_PUBLISHES_PER_HOUR: '61' })).toThrow(
+      /LINKEDIN_PUBLISHES_PER_HOUR/,
+    );
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'https://career.example.com',
+        LINKEDIN_API_BASE_URL: 'https://api.example.test',
+      }),
+    ).toThrow(/LINKEDIN_API_BASE_URL/);
+    const config = loadConfig({
+      ...LOCAL_ENV,
+      LINKEDIN_CLIENT_ID: 'linkedin-client',
+      LINKEDIN_CLIENT_SECRET: 'linkedin-secret',
+      LINKEDIN_API_VERSION: '202611',
+      LINKEDIN_PUBLISHES_PER_HOUR: '7',
+      LINKEDIN_OAUTH_BASE_URL: 'http://127.0.0.1:9997',
+      LINKEDIN_API_BASE_URL: 'http://127.0.0.1:9996',
+    });
+    expect(config).toMatchObject({
+      linkedinClientId: 'linkedin-client',
+      linkedinOauthBaseUrl: 'http://127.0.0.1:9997',
+      linkedinApiBaseUrl: 'http://127.0.0.1:9996',
+      linkedinApiVersion: '202611',
+      linkedinPublishesPerHour: 7,
+    });
   });
 
   it('requires DATABASE_URL and REDIS_URL', () => {

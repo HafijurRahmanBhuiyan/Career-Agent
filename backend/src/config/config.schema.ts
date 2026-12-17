@@ -33,6 +33,7 @@ const SENSITIVE_ENV_KEYS = [
   'POSTGRES_PASSWORD',
   'REDIS_PASSWORD',
   'GITHUB_CLIENT_SECRET',
+  'LINKEDIN_CLIENT_SECRET',
 ] as const;
 
 function parseBoolean(value: unknown): unknown {
@@ -152,6 +153,15 @@ const rawEnvSchema = z
     GITHUB_CLIENT_SECRET: z.string().trim().min(1).optional(),
     GITHUB_OAUTH_BASE_URL: z.string().url().optional(),
     GITHUB_API_BASE_URL: z.string().url().optional(),
+    LINKEDIN_CLIENT_ID: z.string().trim().min(1).optional(),
+    LINKEDIN_CLIENT_SECRET: z.string().trim().min(1).optional(),
+    LINKEDIN_OAUTH_BASE_URL: z.string().url().optional(),
+    LINKEDIN_API_BASE_URL: z.string().url().optional(),
+    LINKEDIN_API_VERSION: z
+      .string()
+      .regex(/^\d{6}$/)
+      .default('202611'),
+    LINKEDIN_PUBLISHES_PER_HOUR: z.coerce.number().int().min(1).max(60).default(5),
     OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
@@ -179,6 +189,13 @@ const rawEnvSchema = z
         message: 'both GitHub OAuth credentials must be set together',
       });
     }
+    if ((env.LINKEDIN_CLIENT_ID === undefined) !== (env.LINKEDIN_CLIENT_SECRET === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LINKEDIN_CLIENT_ID'],
+        message: 'both LinkedIn OAuth credentials must be set together',
+      });
+    }
     if (env.NODE_ENV === 'production') {
       for (const key of ['ADZUNA_BASE_URL', 'ARBEITNOW_BASE_URL', 'REMOTEOK_BASE_URL'] as const) {
         if (env[key] !== undefined)
@@ -189,6 +206,14 @@ const rawEnvSchema = z
           });
       }
       for (const key of ['GITHUB_OAUTH_BASE_URL', 'GITHUB_API_BASE_URL'] as const) {
+        if (env[key] !== undefined)
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'provider URL overrides are not allowed in production',
+          });
+      }
+      for (const key of ['LINKEDIN_OAUTH_BASE_URL', 'LINKEDIN_API_BASE_URL'] as const) {
         if (env[key] !== undefined)
           ctx.addIssue({
             code: 'custom',
@@ -340,6 +365,12 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   githubClientSecret: env.GITHUB_CLIENT_SECRET,
   githubOauthBaseUrl: env.GITHUB_OAUTH_BASE_URL ?? 'https://github.com',
   githubApiBaseUrl: env.GITHUB_API_BASE_URL ?? 'https://api.github.com',
+  linkedinClientId: env.LINKEDIN_CLIENT_ID,
+  linkedinClientSecret: env.LINKEDIN_CLIENT_SECRET,
+  linkedinOauthBaseUrl: env.LINKEDIN_OAUTH_BASE_URL ?? 'https://www.linkedin.com',
+  linkedinApiBaseUrl: env.LINKEDIN_API_BASE_URL ?? 'https://api.linkedin.com',
+  linkedinApiVersion: env.LINKEDIN_API_VERSION,
+  linkedinPublishesPerHour: env.LINKEDIN_PUBLISHES_PER_HOUR,
   oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
   githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
   workerConcurrency: env.WORKER_CONCURRENCY,

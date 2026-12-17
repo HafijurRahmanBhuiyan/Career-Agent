@@ -14,6 +14,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { RepoAnalysisModule } from './modules/repo-analysis/repo-analysis.module';
 import { TaskQueueModule } from './modules/repo-analysis/task-queue.module';
+import { LinkedInModule } from './modules/linkedin/linkedin.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { TaskQueueModule } from './modules/repo-analysis/task-queue.module';
     IntegrationsModule,
     TaskQueueModule,
     RepoAnalysisModule,
+    LinkedInModule,
   ],
 })
 export class AppModule {}

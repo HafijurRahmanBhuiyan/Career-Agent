@@ -16,7 +16,22 @@ export class OAuthFlashService {
   }
 
   async consumeGithub(userId: string): Promise<OAuthFlash | null> {
-    const raw = await this.redis.getAndDelete(`oauth:flash:${userId}:github`);
+    return this.consume(userId, 'github');
+  }
+
+  async setLinkedin(userId: string, flash: OAuthFlash): Promise<void> {
+    await this.redis.setWithTtl(`oauth:flash:${userId}:linkedin`, JSON.stringify(flash), 120);
+  }
+
+  async consumeLinkedin(userId: string): Promise<OAuthFlash | null> {
+    return this.consume(userId, 'linkedin');
+  }
+
+  private async consume(
+    userId: string,
+    provider: 'github' | 'linkedin',
+  ): Promise<OAuthFlash | null> {
+    const raw = await this.redis.getAndDelete(`oauth:flash:${userId}:${provider}`);
     if (!raw) return null;
     try {
       const value: unknown = JSON.parse(raw);

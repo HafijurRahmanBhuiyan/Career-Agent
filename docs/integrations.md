@@ -1,5 +1,7 @@
 # Integrations
 
+For LinkedIn OAuth, post drafts, explicit publishing approval, token lifetime, and verified provider behavior, see [LinkedIn](linkedin.md).
+
 ## GitHub public repositories (verified 2026-12-12)
 
 Career Agent connects through GitHub's OAuth App web application flow. The browser visits `GET https://github.com/login/oauth/authorize`; the backend exchanges the temporary code at `POST https://github.com/login/oauth/access_token`. The authorization request includes the registered callback URI, a cryptographically random `state`, and PKCE S256 (`code_challenge` and `code_challenge_method=S256`). GitHub documents PKCE for OAuth Apps on github.com. The callback URI is exactly `${WEB_ORIGIN}/api/v1/integrations/github/callback`; in local development the Vite proxy forwards that path to the backend. Codes expire after ten minutes. `Accept: application/json` requests the JSON token response. The exchange includes the PKCE verifier and redirect URI. GitHub may return access-token expiry and refresh-token fields for expiring-token grants; GitHub's documentation says newly registered apps will be required to use expiring user tokens starting 2027-01-05.
