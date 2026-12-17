@@ -142,6 +142,7 @@ model User {
   profileLanguages ProfileLanguage[]
   aiProviderConfigs AiProviderConfig[]
   aiUsageRecords    AiUsageRecord[]
+  aiUserSettings    AiUserSettings?
   userJobs          UserJob[]
   oauthConnections  OAuthConnection[]
   githubRepos       GithubRepo[]
@@ -354,6 +355,16 @@ model AiUsageRecord {
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("ai_usage_records")
+}
+
+model AiUserSettings {
+  userId          String   @id @map("user_id") @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dailyTokenLimit Int?     @map("daily_token_limit")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("ai_user_settings")
 }
 
 model UserJob {

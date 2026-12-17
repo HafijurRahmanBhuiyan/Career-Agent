@@ -3,7 +3,6 @@ import { Logger } from '@nestjs/common';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ApiErrorException } from '../../common/api-error.exception';
-import { FixedWindowLimiter } from '../../common/fixed-window-limiter';
 import { AppConfigService } from '../../config/app-config.service';
 import { loadConfig } from '../../config/config.schema';
 import { AiService } from './ai.service';
@@ -65,6 +64,7 @@ function makeService(
         return Promise.resolve({});
       }),
     },
+    aiUserSettings: { findUnique: jest.fn().mockResolvedValue({ dailyTokenLimit: null }) },
   };
   const encryption = { decrypt: jest.fn().mockReturnValue('secret-key') };
   const factory = {
@@ -84,17 +84,26 @@ function makeService(
       nodeEnv: options.nodeEnv ?? 'test',
       aiRequestsPerMinute: options.requestLimit ?? 20,
       aiDailyTokenLimit: options.dailyTokens ?? 300_000,
+      aiDailyTokenLimitMax: 5_000_000,
       aiRequestTimeoutMs: options.requestTimeoutMs ?? 30_000,
       aiMaxAttempts: options.maxAttempts ?? 3,
       aiTotalTimeoutMs: options.totalTimeoutMs ?? 60_000,
     },
   };
+  let redisCount = 0;
+  const redis = {
+    incrementFixedWindow: jest
+      .fn()
+      .mockImplementation(() => Promise.resolve({ count: ++redisCount, ttl: 60 })),
+    setWithTtl: jest.fn(),
+    delete: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new AiService(
     prisma as never,
-    new FixedWindowLimiter(),
     encryption as never,
     factory as never,
     config as never,
+    redis as never,
   );
   return { service, updates, usageRows, prisma, encryption, factory };
 }
@@ -143,10 +152,14 @@ async function runAnthropicTestCall(status: number, responseBody: unknown) {
   });
   const ai = new AiService(
     prisma as never,
-    new FixedWindowLimiter(),
     encryption as never,
     new LlmProviderFactory(new AiNetworkService({ config } as AppConfigService)),
     { config } as AppConfigService,
+    {
+      setWithTtl: jest.fn(),
+      delete: jest.fn().mockResolvedValue(undefined),
+      incrementFixedWindow: jest.fn().mockResolvedValue({ count: 1, ttl: 60 }),
+    } as never,
   );
 
   try {
@@ -397,7 +410,7 @@ describe('AiService', () => {
     }
   });
 
-  it('adds redacted debug message and local stack frames for UNKNOWN errors in development', async () => {
+  it('logs only local stack frames for UNKNOWN errors in development', async () => {
     const longToken = 'long-token-that-must-be-redacted-123456';
     const error = new Error(`diagnostic secret-key ${longToken}${' detail'.repeat(60)}`);
     const { service } = makeService({
@@ -411,16 +424,15 @@ describe('AiService', () => {
         code: 'AI_UNAVAILABLE',
       });
       const logged = warning.mock.calls[0]?.[0] as Record<string, unknown>;
-      expect(String(logged.debugMessage).startsWith('diagnostic [redacted] [redacted]')).toBe(true);
-      expect(String(logged.debugMessage)).toHaveLength(300);
-      expect(String(logged.debugMessage)).not.toContain('secret-key');
-      expect(String(logged.debugMessage)).not.toContain(longToken);
+      expect(logged).not.toHaveProperty('debugMessage');
       expect((logged.debugStack as string[]).length).toBeGreaterThan(0);
       expect((logged.debugStack as string[]).length).toBeLessThanOrEqual(3);
       expect((logged.debugStack as string[]).every((frame) => /^[^/\\]+:\d+$/.test(frame))).toBe(
         true,
       );
       expect(JSON.stringify(logged)).not.toContain('/Users/');
+      expect(JSON.stringify(logged)).not.toContain(longToken);
+      expect(JSON.stringify(logged)).not.toContain('diagnostic secret-key');
     } finally {
       warning.mockRestore();
     }

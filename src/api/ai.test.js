@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { aiApi, aiErrorMessage, mapAiProvider, mapAiProvidersResponse } from './ai.js';
+import { aiApi, aiErrorMessage, aiReportedLimitLine, aiSettingsBody, formatAiDuration, formatAiNumber, formatAiPercent, formatAiRelativeTime, mapAiLimitsResponse, mapAiProvider, mapAiProvidersResponse, supportsLimitRefresh, validateDailyTokenLimit } from './ai.js';
 import { ERROR_LABEL } from '../pages/Providers.js';
 
 vi.mock('./client.js', () => ({ apiFetch: vi.fn() }));
@@ -47,5 +47,39 @@ describe('AI API adapter', () => {
     expect(aiErrorMessage({ statusCode: 422, details: [{ field: 'baseUrl', message: 'blocked' }] })).toBe('baseUrl: blocked');
     expect(aiErrorMessage({ statusCode: 429 })).toContain('wait');
     expect(aiErrorMessage({ statusCode: 0 })).toContain('Network error');
+  });
+
+  it('maps usage responses without exposing unrecognized properties', () => {
+    const mapped = mapAiLimitsResponse({ account: { dailyTokenLimit: 300000 }, providers: [{ id: 'p', displayName: 'Provider', apiKey: 'secret', reported: { source: 'HEADERS' } }] });
+    expect(mapped.account.dailyTokenLimit).toBe(300000);
+    expect(mapped.providers[0].apiKey).toBeUndefined();
+    expect(JSON.stringify(mapped)).not.toContain('secret');
+  });
+
+  it('formats counts, durations, relative times, and percentages', () => {
+    expect(formatAiNumber(84200)).toBe(new Intl.NumberFormat().format(84200));
+    expect(formatAiDuration(179)).toBe('2 min 59 s');
+    expect(formatAiRelativeTime('2026-12-16T11:58:00Z', Date.parse('2026-12-16T12:00:00Z'))).toBe('2 minutes ago');
+    expect(formatAiPercent(84200, 300000)).toBe(28);
+  });
+
+  it('maps provider limit states and validates settings payloads', () => {
+    expect(aiReportedLimitLine(null)).toContain('does not report limits');
+    expect(aiReportedLimitLine({ source: 'HEADERS', capturedAt: '2026-12-16T12:00:00Z', requests: { limit: 20, remaining: 0 } })).toContain('0 of 20 requests left');
+    expect(aiReportedLimitLine({ source: 'KEY_ENDPOINT', capturedAt: '2026-12-16T12:00:00Z', credits: { limit: 100, remaining: 74.5, resetInterval: 'monthly' }, freeModelDailyRequests: { used: 38, limit: 50 } })).toContain('Credit: $74.50 left of $100 (resets monthly)');
+    expect(validateDailyTokenLimit('999', 5000000)).toContain('1,000');
+    expect(validateDailyTokenLimit('1000.5', 5000000)).toContain('whole number');
+    expect(validateDailyTokenLimit('300000', 5000000)).toBeNull();
+    expect(aiSettingsBody('')).toEqual({ dailyTokenLimit: null });
+    expect(aiSettingsBody('12000')).toEqual({ dailyTokenLimit: 12000 });
+    expect(supportsLimitRefresh('https://openrouter.ai/api/v1')).toBe(true);
+    expect(supportsLimitRefresh('https://openrouter.ai.evil.com')).toBe(false);
+  });
+
+  it('sends the budget and refresh requests to their dedicated endpoints', async () => {
+    await aiApi.updateSettings(null);
+    expect(apiFetch).toHaveBeenLastCalledWith('/ai/settings', { method: 'PUT', body: { dailyTokenLimit: null } });
+    await aiApi.refreshLimits('provider-id');
+    expect(apiFetch).toHaveBeenLastCalledWith('/ai/providers/provider-id/limits/refresh', { method: 'POST', body: {} });
   });
 });

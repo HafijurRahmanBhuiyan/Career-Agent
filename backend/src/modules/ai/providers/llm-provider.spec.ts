@@ -23,7 +23,14 @@ describe('LlmProviderFactory Gemini provider', () => {
           candidates: [{ content: { parts: [{ text: 'Gemini answer' }] } }],
           usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 3 },
         }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-ratelimit-limit-requests': '100',
+            'x-ratelimit-remaining-requests': '99',
+          },
+        },
       ),
     );
     const config = loadConfig({
@@ -41,6 +48,8 @@ describe('LlmProviderFactory Gemini provider', () => {
       fetch,
     );
     const factory = new LlmProviderFactory(network);
+    const observedHeaders: Headers[] = [];
+    const rateLimitSink = (headers: Headers) => observedHeaders.push(headers);
     expect(globalThis.fetch).toBe(originalFetch);
 
     const provider = factory.create(
@@ -51,6 +60,7 @@ describe('LlmProviderFactory Gemini provider', () => {
         model: 'gemini test/model',
       },
       'gemini-api-key-secret',
+      rateLimitSink,
     );
     await expect(
       provider.generate({
@@ -67,6 +77,8 @@ describe('LlmProviderFactory Gemini provider', () => {
     ).resolves.toEqual({ text: 'Gemini answer', inputTokens: 7, outputTokens: 3 });
 
     expect(globalThis.fetch).toBe(originalFetch);
+    expect(observedHeaders).toHaveLength(1);
+    expect(observedHeaders[0]?.get('x-ratelimit-remaining-requests')).toBe('99');
     const [url, init] = fetch.mock.calls[0] as [URL, RequestInit];
     expect(url.pathname).toBe('/v1beta/models/gemini%20test%2Fmodel:generateContent');
     expect(url.search).toBe('');
@@ -79,6 +91,46 @@ describe('LlmProviderFactory Gemini provider', () => {
       ],
       generationConfig: { temperature: 0.2, maxOutputTokens: 12 },
     });
+  });
+
+  it('passes response headers to the sink when an adapter receives HTTP 429', async () => {
+    const fetch = jest.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: {} }), {
+        status: 429,
+        headers: { 'retry-after': '12' },
+      }),
+    );
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/db',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      GOOGLE_CLIENT_ID: 'test-client',
+      ENCRYPTION_KEYS: JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') }),
+      ENCRYPTION_KEY_ID: 'test',
+      AI_ALLOW_PRIVATE_BASE_URLS: 'false',
+    });
+    const network = new AiNetworkService(
+      { config } as AppConfigService,
+      () => Promise.resolve([{ address: '8.8.8.8', family: 4 }]),
+      fetch,
+    );
+    const observedHeaders: Headers[] = [];
+    const sink = (headers: Headers) => observedHeaders.push(headers);
+    const provider = new LlmProviderFactory(network).create(
+      {
+        id: 'gemini-rate-provider',
+        kind: AiProviderKind.GOOGLE_GEMINI,
+        baseUrl: builtinProvider(AiProviderKind.GOOGLE_GEMINI)!.baseUrl,
+        model: 'gemini-test',
+      },
+      'test-key',
+      sink,
+    );
+    await expect(provider.generate({ ...callInput(), model: 'gemini-test' })).rejects.toMatchObject(
+      { code: 'RATE_LIMITED' },
+    );
+    expect(observedHeaders).toHaveLength(1);
+    expect(observedHeaders[0]?.get('retry-after')).toBe('12');
   });
 });
 

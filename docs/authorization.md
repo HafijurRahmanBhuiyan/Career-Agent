@@ -43,6 +43,12 @@ and CSRF checks. Provider API keys are accepted only on create/update and are
 write-only in responses. The provider test route accepts an empty body and sends
 only the server's fixed test message; there is no HTTP route for arbitrary prompts.
 
+The AI limits/settings routes use the same session ownership rules. `GET /ai/limits`
+and `PUT /ai/settings` expose only the caller's budget and provider usage; the
+settings write and provider limit refresh require Origin and CSRF validation.
+Foreign provider ids return 404. These responses are no-store and contain no
+provider keys, ciphertext, or raw response headers.
+
 All `/api/v1/jobs` routes require a session. Search derives profile data from
 `@CurrentUser()` and never accepts a user id. Saved-job reads, updates, and
 deletes are scoped to that session user; a foreign saved-job id returns 404.

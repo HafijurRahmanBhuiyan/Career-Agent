@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
+  Allow,
   IsArray,
   IsBoolean,
   IsDefined,
@@ -117,6 +118,12 @@ export class OrderAiProvidersDto {
 }
 
 export class EmptyAiProviderTestDto {}
+
+export class AiUserSettingsDto {
+  @ApiProperty({ oneOf: [{ type: 'integer', minimum: 1000 }, { type: 'null' }] })
+  @Allow()
+  dailyTokenLimit?: unknown;
+}
 
 export class AiProviderIdParamDto {
   @ApiProperty()

@@ -48,6 +48,36 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return this.underlying.get(key);
   }
 
+  async getMany(keys: string[]): Promise<(string | null)[]> {
+    if (keys.length === 0) return [];
+    return this.underlying.mget(...keys);
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.underlying.del(key);
+  }
+
+  async incrementFixedWindow(
+    key: string,
+    seconds: number,
+  ): Promise<{ count: number; ttl: number }> {
+    const count = Number(
+      await this.underlying.eval(
+        "local count = redis.call('INCR', KEYS[1]); if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return count",
+        1,
+        key,
+        seconds,
+      ),
+    );
+    const ttl = Math.max(0, await this.underlying.ttl(key));
+    return { count, ttl };
+  }
+
+  async peekFixedWindow(key: string): Promise<{ count: number; ttl: number }> {
+    const [value, ttl] = await Promise.all([this.underlying.get(key), this.underlying.ttl(key)]);
+    return { count: value === null ? 0 : Math.max(0, Number(value) || 0), ttl: Math.max(0, ttl) };
+  }
+
   async getAndDelete(key: string): Promise<string | null> {
     const result: unknown = await this.underlying.eval(
       "local value = redis.call('GET', KEYS[1]) if value then redis.call('DEL', KEYS[1]) end return value",

@@ -133,6 +133,7 @@ const rawEnvSchema = z
     ENCRYPTION_KEY_ID: z.string().regex(ENCRYPTION_KEY_ID_PATTERN),
     AI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
     AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().min(1000).max(100_000_000).default(300_000),
+    AI_DAILY_TOKEN_LIMIT_MAX: z.coerce.number().int().min(1000).max(100_000_000).default(5_000_000),
     AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
     AI_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(6).default(3),
     AI_TOTAL_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
@@ -211,6 +212,14 @@ const rawEnvSchema = z
         code: 'custom',
         path: ['AI_TOTAL_TIMEOUT_MS'],
         message: 'must be at least AI_REQUEST_TIMEOUT_MS',
+      });
+    }
+
+    if (env.AI_DAILY_TOKEN_LIMIT_MAX < env.AI_DAILY_TOKEN_LIMIT) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_DAILY_TOKEN_LIMIT_MAX'],
+        message: 'must be at least AI_DAILY_TOKEN_LIMIT',
       });
     }
 
@@ -302,6 +311,7 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   encryptionKeyId: env.ENCRYPTION_KEY_ID,
   aiRequestsPerMinute: env.AI_REQUESTS_PER_MINUTE,
   aiDailyTokenLimit: env.AI_DAILY_TOKEN_LIMIT,
+  aiDailyTokenLimitMax: env.AI_DAILY_TOKEN_LIMIT_MAX,
   aiRequestTimeoutMs: env.AI_REQUEST_TIMEOUT_MS,
   aiMaxAttempts: env.AI_MAX_ATTEMPTS,
   aiTotalTimeoutMs: env.AI_TOTAL_TIMEOUT_MS,

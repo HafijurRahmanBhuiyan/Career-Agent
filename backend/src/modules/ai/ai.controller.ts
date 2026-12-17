@@ -29,6 +29,7 @@ import { AiService } from './ai.service';
 import {
   CreateAiProviderDto,
   EmptyAiProviderTestDto,
+  AiUserSettingsDto,
   OrderAiProvidersDto,
   UpdateAiProviderDto,
 } from './dto/ai-provider.dto';
@@ -138,5 +139,34 @@ export class AiController {
   @ApiResponse({ status: 200, description: 'Usage totals and daily summaries' })
   usage(@CurrentUser() user: AuthUser) {
     return this.providers.usage(user.id);
+  }
+
+  @Get('limits')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Return the account budget, request counter, provider usage, and reported limits',
+  })
+  limits(@CurrentUser() user: AuthUser) {
+    return this.providers.limits(user.id);
+  }
+
+  @Put('settings')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Set or reset the account rolling daily token budget' })
+  @ApiHeader({ name: 'Origin', required: true })
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  updateSettings(@CurrentUser() user: AuthUser, @Body() body: AiUserSettingsDto) {
+    return this.providers.updateDailyLimit(user.id, body.dailyTokenLimit);
+  }
+
+  @Post('providers/:id/limits/refresh')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Refresh provider-reported limits where supported' })
+  @ApiHeader({ name: 'Origin', required: true })
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  refreshLimits(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.providers.refreshProviderLimits(user.id, id);
   }
 }

@@ -113,6 +113,10 @@ export class AppConfigService {
     return this.values.aiDailyTokenLimit;
   }
 
+  get aiDailyTokenLimitMax(): number {
+    return this.values.aiDailyTokenLimitMax;
+  }
+
   get aiRequestTimeoutMs(): number {
     return this.values.aiRequestTimeoutMs;
   }

@@ -28,6 +28,17 @@ export interface LlmProvider {
   generate(input: LlmGenerateInput): Promise<LlmGenerateResult>;
 }
 
+export type RateLimitSink = (headers: Headers) => void;
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+function observedFetch(network: AiNetworkService, sink?: RateLimitSink): FetchLike {
+  return async (input, init) => {
+    const response = await network.fetch(input, init);
+    sink?.(response.headers);
+    return response;
+  };
+}
+
 export interface ProviderConfigForCall {
   id: string;
   kind: AiProviderKind;
@@ -102,6 +113,7 @@ class OpenAICompatibleProvider implements LlmProvider {
     private readonly baseUrl: string,
     private readonly network: AiNetworkService,
     private readonly defaultTemperature?: number,
+    private readonly rateLimitSink?: RateLimitSink,
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
@@ -111,7 +123,10 @@ class OpenAICompatibleProvider implements LlmProvider {
       temperature: input.temperature ?? this.defaultTemperature ?? 0,
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       maxRetries: 0,
-      configuration: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
+      configuration: {
+        baseURL: this.baseUrl,
+        fetch: observedFetch(this.network, this.rateLimitSink),
+      },
     });
     const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
     return {
@@ -129,6 +144,7 @@ class AnthropicProvider implements LlmProvider {
     private readonly apiKey: string,
     private readonly baseUrl: string,
     private readonly network: AiNetworkService,
+    private readonly rateLimitSink?: RateLimitSink,
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
@@ -140,7 +156,10 @@ class AnthropicProvider implements LlmProvider {
         : {}),
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       maxRetries: 0,
-      clientOptions: { baseURL: this.baseUrl, fetch: this.network.fetch.bind(this.network) },
+      clientOptions: {
+        baseURL: this.baseUrl,
+        fetch: observedFetch(this.network, this.rateLimitSink),
+      },
     });
     const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
     return {
@@ -158,6 +177,7 @@ class GeminiProvider implements LlmProvider {
     private readonly apiKey: string,
     private readonly baseUrl: string,
     private readonly network: AiNetworkService,
+    private readonly rateLimitSink?: RateLimitSink,
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
@@ -171,7 +191,7 @@ class GeminiProvider implements LlmProvider {
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    const response = await this.network.fetch(url, {
+    const response = await observedFetch(this.network, this.rateLimitSink)(url, {
       method: 'POST',
       signal: input.signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
@@ -242,12 +262,17 @@ class GeminiProvider implements LlmProvider {
 export class LlmProviderFactory {
   constructor(private readonly network: AiNetworkService) {}
 
-  create(provider: ProviderConfigForCall, apiKey: string): LlmProvider {
+  create(
+    provider: ProviderConfigForCall,
+    apiKey: string,
+    rateLimitSink?: RateLimitSink,
+  ): LlmProvider {
     if (provider.kind === AiProviderKind.ANTHROPIC) {
       return new AnthropicProvider(
         apiKey,
         provider.baseUrl ?? builtinProvider(AiProviderKind.ANTHROPIC)!.baseUrl,
         this.network,
+        rateLimitSink,
       );
     }
     if (provider.kind === AiProviderKind.GOOGLE_GEMINI) {
@@ -255,10 +280,11 @@ export class LlmProviderFactory {
         apiKey,
         provider.baseUrl ?? builtinProvider(AiProviderKind.GOOGLE_GEMINI)!.baseUrl,
         this.network,
+        rateLimitSink,
       );
     }
     const baseUrl = provider.baseUrl ?? builtinProvider(provider.kind)?.baseUrl;
     if (baseUrl === undefined) throw new AiProviderError('BLOCKED_URL');
-    return new OpenAICompatibleProvider(apiKey, baseUrl, this.network);
+    return new OpenAICompatibleProvider(apiKey, baseUrl, this.network, undefined, rateLimitSink);
   }
 }

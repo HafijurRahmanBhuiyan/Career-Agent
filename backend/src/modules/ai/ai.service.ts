@@ -2,13 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AiProviderKind, AiProviderStatus } from '../../generated/prisma/client';
 import { ApiErrorException } from '../../common/api-error.exception';
 import { ApiErrorCode } from '../../common/error-codes';
-import { FixedWindowLimiter } from '../../common/fixed-window-limiter';
 import { AppConfigService } from '../../config/app-config.service';
 import { EncryptionService } from '../secrets/encryption.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CircuitBreaker } from './circuit-breaker';
 import { LlmGenerateResult, LlmMessage, LlmProviderFactory } from './providers/llm-provider';
 import { AiProviderErrorCode, mapProviderError, providerFailureCause } from './provider-error';
+import { RedisService } from '../../redis/redis.service';
+import { effectiveDailyLimit, parseRateLimitHeaders } from './ai-limits';
 
 export interface AiGenerateInput {
   feature: string;
@@ -87,13 +88,6 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function redactDiagnosticMessage(message: string, providerApiKey: string | null): string {
-  const withKeyRedacted = providerApiKey
-    ? message.split(providerApiKey).join('[redacted]')
-    : message;
-  return withKeyRedacted.replace(/[A-Za-z0-9_-]{20,}/g, '[redacted]').slice(0, 300);
-}
-
 function diagnosticStack(error: unknown): string[] {
   if (!(error instanceof Error) || typeof error.stack !== 'string') return [];
   return error.stack
@@ -117,10 +111,10 @@ export class AiService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly limiter: FixedWindowLimiter,
     private readonly encryption: EncryptionService,
     private readonly providers: LlmProviderFactory,
     private readonly config: AppConfigService,
+    private readonly redis: RedisService,
   ) {
     this.circuit = new CircuitBreaker();
   }
@@ -135,7 +129,7 @@ export class AiService {
   }
 
   async generate(userId: string, input: AiGenerateInput): Promise<AiGenerateResult> {
-    this.enforceRequestLimit(userId);
+    await this.enforceRequestLimit(userId);
     await this.enforceDailyLimit(userId);
     const candidates = await this.prisma.aiProviderConfig.findMany({
       where: { userId, enabled: true, apiKeyEnc: { not: null } },
@@ -158,7 +152,6 @@ export class AiService {
       }
       attempts += 1;
       const attemptStarted = Date.now();
-      let providerApiKey: string | null = null;
       const attemptController = new AbortController();
       const totalController = new AbortController();
       const attemptTimeout = Math.min(this.config.config.aiRequestTimeoutMs, remaining);
@@ -172,13 +165,15 @@ export class AiService {
       );
       const signal = AbortSignal.any([attemptController.signal, totalController.signal]);
       const model = candidate.model ?? '';
+      let rateSnapshot: ReturnType<typeof parseRateLimitHeaders> | undefined;
       try {
         const ciphertext = candidate.apiKeyEnc;
         if (ciphertext === null) throw new Error('Missing provider key');
         const context = `ai-provider-key:${userId}:${candidate.id}`;
         const key = this.encryption.decrypt(ciphertext, context);
-        providerApiKey = key;
-        const provider = this.providers.create(candidate, key);
+        const provider = this.providers.create(candidate, key, (headers) => {
+          rateSnapshot = parseRateLimitHeaders(headers);
+        });
         const result = await withAbort(
           provider.generate({
             messages: input.messages,
@@ -189,6 +184,7 @@ export class AiService {
           }),
           signal,
         );
+        await this.storeRateSnapshot(candidate.id, rateSnapshot);
         this.circuit.success(candidate.id);
         try {
           await this.prisma.aiProviderConfig.update({
@@ -213,14 +209,9 @@ export class AiService {
         }
         return { ...result, providerKind: candidate.kind, model };
       } catch (error) {
+        await this.storeRateSnapshot(candidate.id, rateSnapshot);
         const errorCode = mapProviderError(error);
-        this.logProviderFailure(
-          candidate.kind,
-          errorCode,
-          error,
-          input.requestId ?? null,
-          providerApiKey,
-        );
+        this.logProviderFailure(candidate.kind, errorCode, error, input.requestId ?? null);
         this.circuit.failure(candidate.id);
         attemptErrorCodes.push(errorCode);
         if (errorCode !== 'BAD_REQUEST') {
@@ -270,9 +261,17 @@ export class AiService {
     if (candidate.apiKeyEnc === null) {
       throw aiError(422, ApiErrorCode.AI_NOT_CONFIGURED, 'Add a provider key before testing');
     }
-    this.limiter.consume(`ai-provider-test:${userId}`, 5, 60_000, () => {
-      throw aiError(429, ApiErrorCode.RATE_LIMITED, 'Too many provider tests');
-    });
+    try {
+      const { count } = await this.redis.incrementFixedWindow(`ai:test:${userId}`, 60);
+      if (count > 5) throw aiError(429, ApiErrorCode.RATE_LIMITED, 'Too many provider tests');
+    } catch (error) {
+      if (error instanceof ApiErrorException) throw error;
+      throw new ApiErrorException(
+        503,
+        ApiErrorCode.UPSTREAM_UNAVAILABLE,
+        'Provider tests are temporarily unavailable',
+      );
+    }
     const startedAt = Date.now();
     const model = candidate.model ?? '';
     const testInput: AiGenerateInput = {
@@ -284,16 +283,19 @@ export class AiService {
     const signal = AbortSignal.timeout(this.config.config.aiRequestTimeoutMs);
     let result: LlmGenerateResult | undefined;
     let errorCode: AiProviderErrorCode | undefined;
-    let providerApiKey: string | null = null;
+    let rateSnapshot: ReturnType<typeof parseRateLimitHeaders> | undefined;
     try {
       const context = `ai-provider-key:${userId}:${candidate.id}`;
       const key = this.encryption.decrypt(candidate.apiKeyEnc, context);
-      providerApiKey = key;
-      const provider = this.providers.create(candidate, key);
+      const provider = this.providers.create(candidate, key, (headers) => {
+        rateSnapshot = parseRateLimitHeaders(headers);
+      });
       result = await provider.generate({ ...testInput, model, signal });
+      await this.storeRateSnapshot(candidate.id, rateSnapshot, true);
     } catch (error) {
+      await this.storeRateSnapshot(candidate.id, rateSnapshot, true);
       errorCode = mapProviderError(error);
-      this.logProviderFailure(candidate.kind, errorCode, error, requestId, providerApiKey);
+      this.logProviderFailure(candidate.kind, errorCode, error, requestId);
     }
     const latencyMs = Date.now() - startedAt;
     const ok = errorCode === undefined;
@@ -321,26 +323,68 @@ export class AiService {
     return { ok, latencyMs, ...(errorCode === undefined ? {} : { errorCode }) };
   }
 
-  private enforceRequestLimit(userId: string): void {
-    this.limiter.consume(
-      `ai-generate:${userId}`,
-      this.config.config.aiRequestsPerMinute,
-      60_000,
-      () => {
-        throw aiError(429, ApiErrorCode.AI_LIMIT_REACHED, 'AI request limit reached');
-      },
-    );
+  private async enforceRequestLimit(userId: string): Promise<void> {
+    await this.consumeRedisRequestLimit(userId);
   }
 
   private async enforceDailyLimit(userId: string): Promise<void> {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const usage = await this.prisma.aiUsageRecord.aggregate({
-      where: { userId, createdAt: { gte: since }, success: true },
-      _sum: { inputTokens: true, outputTokens: true },
-    });
+    const [usage, setting] = await Promise.all([
+      this.prisma.aiUsageRecord.aggregate({
+        where: { userId, createdAt: { gt: since }, success: true },
+        _sum: { inputTokens: true, outputTokens: true },
+      }),
+      this.prisma.aiUserSettings.findUnique({
+        where: { userId },
+        select: { dailyTokenLimit: true },
+      }),
+    ]);
     const total = (usage._sum.inputTokens ?? 0) + (usage._sum.outputTokens ?? 0);
-    if (total >= this.config.config.aiDailyTokenLimit) {
+    const limit = effectiveDailyLimit(
+      setting?.dailyTokenLimit,
+      this.config.config.aiDailyTokenLimit,
+      this.config.config.aiDailyTokenLimitMax,
+    );
+    if (total >= limit) {
       throw aiError(429, ApiErrorCode.AI_LIMIT_REACHED, 'AI daily token limit reached');
+    }
+  }
+
+  private async consumeRedisRequestLimit(userId: string): Promise<void> {
+    try {
+      const { count } = await this.redis.incrementFixedWindow(`ai:rpm:${userId}`, 60);
+      if (count > this.config.config.aiRequestsPerMinute) {
+        throw aiError(429, ApiErrorCode.AI_LIMIT_REACHED, 'AI request limit reached');
+      }
+    } catch (error) {
+      if (error instanceof ApiErrorException) throw error;
+      const now = Date.now();
+      if (now - this.redisWarningAt >= 60_000) {
+        this.redisWarningAt = now;
+        this.logger.warn('AI request limiter unavailable; allowing request');
+      }
+    }
+  }
+
+  private redisWarningAt = 0;
+
+  private async storeRateSnapshot(
+    configId: string,
+    snapshot?: ReturnType<typeof parseRateLimitHeaders>,
+    clearIfEmpty = false,
+  ): Promise<void> {
+    if (!snapshot || Object.keys(snapshot).length === 0) {
+      if (clearIfEmpty) await this.redis.delete(`ai:limits:${configId}`).catch(() => undefined);
+      return;
+    }
+    try {
+      await this.redis.setWithTtl(
+        `ai:limits:${configId}`,
+        JSON.stringify({ source: 'HEADERS', capturedAt: new Date().toISOString(), ...snapshot }),
+        7 * 24 * 60 * 60,
+      );
+    } catch {
+      /* provider snapshots are best effort */
     }
   }
 
@@ -379,10 +423,9 @@ export class AiService {
     errorCode: AiProviderErrorCode,
     error: unknown,
     requestId: string | null,
-    providerApiKey: string | null,
   ): void {
     const { causeName, causeCode, httpStatus, providerStatus } = providerFailureCause(error);
-    const includeDebugDetails =
+    const includeDebugStack =
       errorCode === 'UNKNOWN' && this.config.config.nodeEnv === 'development';
     this.logger.warn({
       providerKind,
@@ -392,15 +435,7 @@ export class AiService {
       httpStatus,
       providerStatus,
       requestId,
-      ...(includeDebugDetails
-        ? {
-            debugMessage: redactDiagnosticMessage(
-              error instanceof Error ? error.message : '',
-              providerApiKey,
-            ),
-            debugStack: diagnosticStack(error),
-          }
-        : {}),
+      ...(includeDebugStack ? { debugStack: diagnosticStack(error) } : {}),
     });
   }
 }

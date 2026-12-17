@@ -14,6 +14,7 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
 - Session-protected profile, CV, AI provider, job discovery and GitHub integration APIs use PostgreSQL. CVs are independent snapshots and PDFs are generated in the API process. AI keys and OAuth tokens are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots. GitHub OAuth is read-only and syncs only public repositories.
+- AI usage limits include a rolling per-user 24-hour token budget, a Redis request counter shared by API and worker processes, and sanitized provider-reported snapshots. Per-user budget settings live in PostgreSQL; provider snapshots live in Redis only. See [AI usage and limits](ai-usage-limits.md).
 
 ## Logging policy
 

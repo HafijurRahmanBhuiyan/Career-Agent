@@ -38,6 +38,7 @@ describe('loadConfig', () => {
       encryptionKeyId: 'test',
       aiRequestsPerMinute: 20,
       aiDailyTokenLimit: 300_000,
+      aiDailyTokenLimitMax: 5_000_000,
       aiRequestTimeoutMs: 30_000,
       aiMaxAttempts: 3,
       aiTotalTimeoutMs: 60_000,
@@ -100,6 +101,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(ConfigurationError);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: 'not-a-number' })).toThrow(/PORT/);
+  });
+
+  it('requires the maximum account budget to be at least the default budget', () => {
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        AI_DAILY_TOKEN_LIMIT: '400000',
+        AI_DAILY_TOKEN_LIMIT_MAX: '300000',
+      }),
+    ).toThrow(/AI_DAILY_TOKEN_LIMIT_MAX/);
   });
 
   it('validates worker and repository-analysis limits', () => {
