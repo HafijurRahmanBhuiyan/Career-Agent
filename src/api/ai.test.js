@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { aiApi, aiErrorMessage, aiReportedLimitLine, aiSettingsBody, formatAiDuration, formatAiNumber, formatAiPercent, formatAiRelativeTime, mapAiLimitsResponse, mapAiProvider, mapAiProvidersResponse, supportsLimitRefresh, validateDailyTokenLimit } from './ai.js';
-import { ERROR_LABEL } from '../pages/Providers.js';
+import { aiApi, aiErrorMessage, aiReportedLimitLine, aiSettingsBody, formatAiDuration, formatAiNumber, formatAiPercent, formatAiRelativeTime, formatAiRequestCounter, formatAiTestLatency, mapAiLimitsResponse, mapAiProvider, mapAiProvidersResponse, supportsLimitRefresh, validateDailyTokenLimit } from './ai.js';
+import { ERROR_LABEL, providerProblemLine } from '../pages/Providers.js';
 
 vi.mock('./client.js', () => ({ apiFetch: vi.fn() }));
 import { apiFetch } from './client.js';
@@ -63,10 +63,58 @@ describe('AI API adapter', () => {
     expect(formatAiPercent(84200, 300000)).toBe(28);
   });
 
+  it('omits the minute reset countdown when no requests were used', () => {
+    expect(formatAiRequestCounter(0, 20, 0)).toBe('Requests this minute: 0 of 20');
+    expect(formatAiRequestCounter(3, 20, 41)).toBe('Requests this minute: 3 of 20 (resets in 41 s)');
+  });
+
+  it('formats successful provider test latency and marks tests over twenty seconds slow', () => {
+    expect(formatAiTestLatency(1200)).toBe('Working (1.2 s)');
+    expect(formatAiTestLatency(20000)).toBe('Working (20.0 s)');
+    expect(formatAiTestLatency(20500)).toBe('Working (20.5 s) · Slow (over 20 s)');
+  });
+
+  it('keeps provider windows current at ten minutes, then marks old snapshots stale', () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.parse('2026-12-17T12:00:00Z');
+      vi.setSystemTime(now);
+      const reported = {
+        source: 'HEADERS', capturedAt: new Date(now - 10 * 60 * 1000).toISOString(),
+        requests: { limit: 100, remaining: 91, resetsAt: new Date(now + 60_000).toISOString() },
+      };
+      expect(aiReportedLimitLine(reported)).toContain('91 of 100 requests left');
+      vi.setSystemTime(now + 1);
+      expect(aiReportedLimitLine(reported)).toContain('Last reported 10 minutes ago (91 of 100 requests were left; the limit window has since reset). Press Test to refresh.');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('marks a reported window stale just after reset and says resetting now under one second', () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.parse('2026-12-17T12:00:00Z');
+      vi.setSystemTime(now);
+      const reported = {
+        source: 'HEADERS', capturedAt: new Date(now).toISOString(),
+        tokens: { limit: 8000, remaining: 4570, resetsAt: new Date(now + 999).toISOString() },
+      };
+      expect(aiReportedLimitLine(reported)).toContain('4,570 of 8,000 tokens left (resetting now)');
+      vi.setSystemTime(now + 1000);
+      expect(aiReportedLimitLine(reported)).toContain('Last reported just now (4,570 of 8,000 tokens were left; the limit window has since reset). Press Test to refresh.');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('shows the most recent problem only when provider failures were recorded', () => {
+    expect(providerProblemLine({ lastErrorCode: 'RATE_LIMITED', usage: { failures24h: 0 } })).toBeNull();
+    expect(providerProblemLine({ lastErrorCode: 'RATE_LIMITED', usage: { failures24h: 1 } })).toBe('Most recent problem: Rate limited');
+    expect(ERROR_LABEL.RATE_LIMITED).toBe('Rate limited');
+  });
+
   it('maps provider limit states and validates settings payloads', () => {
     expect(aiReportedLimitLine(null)).toContain('does not report limits');
-    expect(aiReportedLimitLine({ source: 'HEADERS', capturedAt: '2026-12-16T12:00:00Z', requests: { limit: 20, remaining: 0 } })).toContain('0 of 20 requests left');
-    expect(aiReportedLimitLine({ source: 'KEY_ENDPOINT', capturedAt: '2026-12-16T12:00:00Z', credits: { limit: 100, remaining: 74.5, resetInterval: 'monthly' }, freeModelDailyRequests: { used: 38, limit: 50 } })).toContain('Credit: $74.50 left of $100 (resets monthly)');
+    const capturedAt = new Date().toISOString();
+    expect(aiReportedLimitLine({ source: 'HEADERS', capturedAt, requests: { limit: 20, remaining: 0 } })).toContain('0 of 20 requests left');
+    expect(aiReportedLimitLine({ source: 'KEY_ENDPOINT', capturedAt, credits: { limit: 100, remaining: 74.5, resetInterval: 'monthly' }, freeModelDailyRequests: { used: 38, limit: 50 } })).toContain('Credit: $74.50 left of $100 (resets monthly)');
     expect(validateDailyTokenLimit('999', 5000000)).toContain('1,000');
     expect(validateDailyTokenLimit('1000.5', 5000000)).toContain('whole number');
     expect(validateDailyTokenLimit('300000', 5000000)).toBeNull();

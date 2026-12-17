@@ -50,6 +50,15 @@ export function formatAiRelativeTime(value, now = Date.now()) {
   return `${Math.floor(seconds / 86400)} days ago`;
 }
 export function formatAiDate(value) { return value ? new Date(value).toLocaleString() : null; }
+export function formatAiRequestCounter(used, limit, resetsInSeconds) {
+  const prefix = `Requests this minute: ${formatAiNumber(used)} of ${formatAiNumber(limit)}`;
+  return Number(used) === 0 ? prefix : `${prefix} (resets in ${formatAiDuration(resetsInSeconds)})`;
+}
+export function formatAiTestLatency(latencyMs) {
+  const duration = Math.max(0, Number(latencyMs) || 0);
+  const text = `Working (${(duration / 1000).toFixed(1)} s)`;
+  return duration > 20_000 ? `${text} · Slow (over 20 s)` : text;
+}
 export function validateDailyTokenLimit(value, max) {
   if (value === null || value === '') return null;
   const number = Number(value);
@@ -57,7 +66,7 @@ export function validateDailyTokenLimit(value, max) {
   return null;
 }
 export function aiSettingsBody(value) { return { dailyTokenLimit: value === '' || value === null ? null : Number(value) }; }
-export function aiReportedLimitLine(reported) {
+export function aiReportedLimitLine(reported, now = Date.now()) {
   if (!reported) return 'This provider does not report limits for API keys. Press Test to check.';
   if (reported.credits) {
     const c = reported.credits;
@@ -66,9 +75,25 @@ export function aiReportedLimitLine(reported) {
     return [credits, free ? `free-tier requests today ${formatAiNumber(free.used ?? 0)} of ${formatAiNumber(free.limit ?? 0)}` : '', `as of ${formatAiRelativeTime(reported.capturedAt)}`].filter(Boolean).join(', ');
   }
   const parts = [];
-  const resetText = value => value?.resetsAt ? ` (resets in ${formatAiDuration((Date.parse(value.resetsAt) - Date.now()) / 1000)})` : '';
-  if (reported.requests) parts.push(`${formatAiNumber(reported.requests.remaining)} of ${formatAiNumber(reported.requests.limit)} requests left${resetText(reported.requests)}`);
-  if (reported.tokens) parts.push(`${formatAiNumber(reported.tokens.remaining)} of ${formatAiNumber(reported.tokens.limit)} tokens left${resetText(reported.tokens)}`);
+  const capturedAt = reported.capturedAt ? Date.parse(reported.capturedAt) : NaN;
+  const snapshotStale = Number.isFinite(capturedAt) && now - capturedAt > 10 * 60 * 1000;
+  const windowLine = (name, value) => {
+    if (!value) return;
+    const resetAt = value.resetsAt ? Date.parse(value.resetsAt) : NaN;
+    const resetPassed = Number.isFinite(resetAt) && resetAt < now;
+    if (snapshotStale || resetPassed) {
+      parts.push(`Last reported ${formatAiRelativeTime(reported.capturedAt, now)} (${formatAiNumber(value.remaining)} of ${formatAiNumber(value.limit)} ${name} were left; the limit window has since reset). Press Test to refresh.`);
+      return;
+    }
+    let resetText = '';
+    if (Number.isFinite(resetAt)) {
+      const seconds = (resetAt - now) / 1000;
+      resetText = seconds < 1 ? ' (resetting now)' : ` (resets in ${formatAiDuration(seconds)})`;
+    }
+    parts.push(`${formatAiNumber(value.remaining)} of ${formatAiNumber(value.limit)} ${name} left${resetText}`);
+  };
+  windowLine('requests', reported.requests);
+  windowLine('tokens', reported.tokens);
   if (reported.retryAfterSeconds !== undefined) parts.push(`retry after ${formatAiDuration(reported.retryAfterSeconds)}`);
   return parts.length ? `Provider reports: ${parts.join(', ')}, as of ${formatAiRelativeTime(reported.capturedAt)}` : 'This provider does not report limits for API keys. Press Test to check.';
 }
