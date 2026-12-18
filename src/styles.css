@@ -101,3 +101,8 @@ main{padding:20px 16px 50px}.g2,.g3,.cvw,.fg{grid-template-columns:1fr}.kan{grid
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 @media(max-width:900px){.au{grid-template-columns:1fr}.aul{padding:24px}.aul h2{font-size:28px}.lp-hero .wrap,.lp-2{grid-template-columns:1fr}.lp-nav .ln{display:none}.lp-bento{grid-template-columns:1fr 1fr}.lp-rt{grid-template-columns:1fr 1fr}.lp-rt:before{display:none}.lp-s{padding:56px 0}.lp-nav .wrap{gap:8px}.lp-b{padding:9px 13px}}
 @media(max-width:560px){.lp-bento{grid-template-columns:1fr}.lp-f.lg{grid-column:auto}.lp-rt{grid-template-columns:1fr}.lp-nav .lp-b.o{display:none}}
+
+/* Layout safety: grid children may shrink, so long text never widens the page */
+main{min-width:0}
+.g2>*,.g3>*,.fg>*,.cvw>*,.kan>*{min-width:0}
+.li{overflow-wrap:anywhere}
