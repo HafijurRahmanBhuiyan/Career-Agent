@@ -31,7 +31,19 @@ describe('LinkedIn pure helpers', () => {
   it('escapes each documented little reserved character and round trips unicode text', () => {
     const original = `${LITTLE_RESERVED.join('')} 🙂 বাংলা\nhttps://example.com/a_(b) #hashtag @name`;
     expect(fromLinkedInCommentary(toLinkedInCommentary(original))).toBe(original);
-    expect(toLinkedInCommentary('#hashtag @name')).toBe('\\#hashtag \\@name');
+    expect(toLinkedInCommentary('#hashtag @name')).toBe('{hashtag|\\#|hashtag} \\@name');
+  });
+
+  it('links only plain ASCII hashtag tokens and leaves C sharp, number, Bengali and URL text literal as specified', () => {
+    const text = 'C# #1 #Career, (#build_in_public)! বাংলা #বাংলা https://example.test/#inside';
+    const encoded = toLinkedInCommentary(text);
+    expect(encoded).toContain('C\\#');
+    expect(encoded).toContain('{hashtag|\\#|1}');
+    expect(encoded).toContain('{hashtag|\\#|Career}');
+    expect(encoded).toContain('{hashtag|\\#|build\\_in\\_public}');
+    expect(encoded).toContain('\\#বাংলা');
+    expect(encoded).toContain('https://example.test/\\#inside');
+    expect(fromLinkedInCommentary(encoded)).toBe(text);
   });
 
   it('builds post URLs only for post URNs', () => {
@@ -123,6 +135,7 @@ describe('LinkedIn pure helpers', () => {
       {} as never,
       {} as never,
       audit as never,
+      {} as never,
     );
     await expect(service.list('user-id')).resolves.toEqual({ items: [], maxPosts: 100 });
     if (!sweepCall) throw new Error('Expected publishing sweep');

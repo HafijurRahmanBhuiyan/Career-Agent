@@ -51,23 +51,51 @@ export function postContentHash(content: string): string {
 
 export function toLinkedInCommentary(content: string): string {
   const reserved = new Set<string>(LITTLE_RESERVED);
-  return [...content]
-    .map((character) => (reserved.has(character) ? `\\${character}` : character))
-    .join('');
+  const escapeText = (text: string) =>
+    [...text].map((character) => (reserved.has(character) ? `\\${character}` : character)).join('');
+  const urls = [...content.matchAll(/https?:\/\/[^\s]+/gi)].map((match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  const hashtagPattern = /(?<![A-Za-z0-9])#([A-Za-z0-9_]{1,50})/g;
+  let commentary = '';
+  let cursor = 0;
+  for (const match of content.matchAll(hashtagPattern)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (urls.some((url) => start >= url.start && start < url.end)) continue;
+    commentary += escapeText(content.slice(cursor, start));
+    commentary += `{hashtag|\\#|${escapeText(match[1] ?? '')}}`;
+    cursor = end;
+  }
+  return commentary + escapeText(content.slice(cursor));
 }
 
 export function fromLinkedInCommentary(commentary: string): string {
   const reserved = new Set<string>(LITTLE_RESERVED);
-  let result = '';
-  for (let index = 0; index < commentary.length; index += 1) {
-    const current = commentary[index];
-    const next = commentary[index + 1];
-    if (current === '\\' && next && reserved.has(next)) {
-      result += next;
-      index += 1;
-    } else result += current;
+  const unescape = (value: string) => {
+    let text = '';
+    for (let index = 0; index < value.length; index += 1) {
+      const current = value[index];
+      const next = value[index + 1];
+      if (current === '\\' && next && reserved.has(next)) {
+        text += next;
+        index += 1;
+      } else text += current;
+    }
+    return text;
+  };
+  const template = /\{hashtag\|\\#\|((?:\\.|[^}])*)\}/g;
+  let decoded = '';
+  let cursor = 0;
+  for (const match of commentary.matchAll(template)) {
+    const start = match.index ?? 0;
+    decoded += unescape(commentary.slice(cursor, start));
+    decoded += `#${unescape(match[1] ?? '')}`;
+    cursor = start + match[0].length;
   }
-  return result;
+  decoded += unescape(commentary.slice(cursor));
+  return decoded;
 }
 
 export function buildPostUrl(urn: string | null): string | null {

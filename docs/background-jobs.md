@@ -1,6 +1,6 @@
 # Background jobs
 
-Phase 9 adds a BullMQ queue named `repo-analysis`, a separately runnable Nest application-context worker, durable task rows and a task-status API. Queue payloads contain only `{ taskRunId }`; the worker reloads ownership, repository selection and the active GitHub connection from PostgreSQL, decrypting the GitHub token only while processing. The API readiness endpoint stays independent of Redis queue health. Task status responses include a queue health boolean.
+Phase 9 adds a BullMQ queue named `repo-analysis`, a separately runnable Nest application-context worker, durable task rows and a task-status API. Queue payloads contain only `{ taskRunId }`; the worker reloads ownership, the synced repository row and the active GitHub connection from PostgreSQL, decrypting the GitHub token only while processing. Explicitly requested repository ids need to belong to the user but do not need to be selected; omitting ids still targets selected repositories. The API readiness endpoint stays independent of Redis queue health. Task status responses include a queue health boolean.
 
 ## Verified BullMQ and Redis behavior
 
@@ -28,7 +28,7 @@ npm run start:worker:dev
 
 Production scripts are `npm run start:prod` and `npm run start:worker:prod`; `npm run start:worker` is the Nest CLI worker entry. `RUN_WORKER_IN_API=true` starts a worker in the API process for local development only. Set it to false in deployments that run a separate worker. `WORKER_CONCURRENCY` controls per-process concurrency (1–10); add worker processes to scale independently. All instances must use the same `TASK_QUEUE_PREFIX` and Redis database.
 
-The queue uses task UUIDs as job ids, making repeated enqueue attempts idempotent. Retryable GitHub network/5xx/rate-limit and AI unavailable/rate-limit/timeout failures retry with exponential delay. GitHub 401, unavailable or deselected repositories, missing AI configuration, AI usage limits and invalid AI output are permanent. Task rows record status, progress, attempt number and a fixed error code. A worker-start sweep fails `RUNNING` rows whose corresponding queue job no longer exists, so orphaned rows do not remain active indefinitely.
+The queue uses task UUIDs as job ids, making repeated enqueue attempts idempotent. Retryable GitHub network/5xx/rate-limit and AI unavailable/rate-limit/timeout failures retry with exponential delay. GitHub 401, unavailable repositories, missing AI configuration, AI usage limits and invalid AI output are permanent. Task rows record status, progress, attempt number and a fixed error code. A worker-start sweep fails `RUNNING` rows whose corresponding queue job no longer exists, so orphaned rows do not remain active indefinitely.
 
 Fixed failure codes: `INTEGRATION_REAUTH_REQUIRED`, `REPO_UNAVAILABLE`, `REPO_EMPTY`, `INSUFFICIENT_CONTENT`, `AI_NOT_CONFIGURED`, `AI_LIMIT_REACHED`, `AI_UNAVAILABLE`, `AI_INVALID_RESPONSE`, `UPSTREAM_UNAVAILABLE`, `INTERNAL_ERROR`.
 

@@ -425,6 +425,9 @@ model LinkedInPost {
   user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   content         String             @db.Text
   contentHash     String             @map("content_hash") @db.VarChar(64)
+  aiGenerated     Boolean            @default(false) @map("ai_generated")
+  sourceRepoId    String?            @map("source_repo_id") @db.Uuid
+  sourceRepo      GithubRepo?        @relation(fields: [sourceRepoId], references: [id], onDelete: SetNull)
   status          LinkedInPostStatus @default(DRAFT)
   approvedHash    String?            @map("approved_hash") @db.VarChar(64)
   approvedAt      DateTime?          @map("approved_at") @db.Timestamptz(3)
@@ -437,6 +440,7 @@ model LinkedInPost {
 
   @@index([userId, updatedAt(sort: Desc)])
   @@index([userId, status])
+  @@index([userId, sourceRepoId])
   @@map("linkedin_posts")
 }
 
@@ -462,6 +466,7 @@ model GithubRepo {
   selectedAt   DateTime?       @map("selected_at") @db.Timestamptz(3)
   syncedAt     DateTime        @map("synced_at") @db.Timestamptz(3)
   analyses     RepoAnalysis[]
+  linkedinPosts LinkedInPost[]
 
   @@unique([userId, githubRepoId])
   @@index([userId, selected])

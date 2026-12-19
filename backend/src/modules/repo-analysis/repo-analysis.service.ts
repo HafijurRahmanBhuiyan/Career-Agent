@@ -48,13 +48,13 @@ export class RepoAnalysisService {
     const selectedRepos = await this.prisma.githubRepo.findMany({
       where: {
         userId,
-        selected: true,
+        ...(input.repoIds ? {} : { selected: true }),
         ...(input.repoIds ? { githubRepoId: { in: input.repoIds.map((id) => BigInt(id)) } } : {}),
       },
       select: { id: true, githubRepoId: true },
       orderBy: [{ fullName: 'asc' }],
     });
-    if (input.repoIds && selectedRepos.length !== input.repoIds.length)
+    if (input.repoIds && selectedRepos.length !== new Set(input.repoIds).size)
       throw apiError(404, ApiErrorCode.NOT_FOUND, 'Repository not found');
     if (selectedRepos.length === 0)
       throw apiError(422, ApiErrorCode.VALIDATION_ERROR, 'Select at least one repository');

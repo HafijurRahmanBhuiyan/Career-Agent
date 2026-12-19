@@ -47,6 +47,8 @@ In development, Swagger UI is available at `http://127.0.0.1:3000/api/docs` and 
 | `npm run typecheck` | TypeScript check without emitting |
 | `npm test` | Unit tests (Jest + ts-jest) |
 | `npm run test:e2e` | E2E/integration tests using the real test database |
+
+E2E suites run serially (`maxWorkers: 1` in `test/jest-e2e.config.cjs`) because they share one `career_agent_test` database and one Redis instance: suites delete auth rows and scan/delete rate-limit and queue keys. Parallel workers would erase each other's state. Keep them serial unless every suite gets an isolated database and key prefix.
 | `npm run db:generate` | Generate Prisma Client into `src/generated/prisma` |
 | `npm run db:migrate:dev` | Create and apply a development migration |
 | `npm run db:migrate:deploy` | Apply committed migrations |

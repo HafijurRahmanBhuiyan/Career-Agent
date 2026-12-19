@@ -63,6 +63,7 @@ describe('loadConfig', () => {
       linkedinApiBaseUrl: 'https://api.linkedin.com',
       linkedinApiVersion: '202611',
       linkedinPublishesPerHour: 5,
+      linkedinGenerationsPerMinute: 6,
       oauthStateTtlSeconds: 600,
       githubRequestsPerMinute: 12,
       workerConcurrency: 2,
@@ -350,6 +351,9 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LOCAL_ENV, LINKEDIN_PUBLISHES_PER_HOUR: '61' })).toThrow(
       /LINKEDIN_PUBLISHES_PER_HOUR/,
     );
+    expect(() => loadConfig({ ...LOCAL_ENV, LINKEDIN_GENERATIONS_PER_MINUTE: '0' })).toThrow(
+      /LINKEDIN_GENERATIONS_PER_MINUTE/,
+    );
     expect(() =>
       loadConfig({
         ...LOCAL_ENV,
@@ -364,6 +368,7 @@ describe('loadConfig', () => {
       LINKEDIN_CLIENT_SECRET: 'linkedin-secret',
       LINKEDIN_API_VERSION: '202611',
       LINKEDIN_PUBLISHES_PER_HOUR: '7',
+      LINKEDIN_GENERATIONS_PER_MINUTE: '9',
       LINKEDIN_OAUTH_BASE_URL: 'http://127.0.0.1:9997',
       LINKEDIN_API_BASE_URL: 'http://127.0.0.1:9996',
     });
@@ -373,6 +378,7 @@ describe('loadConfig', () => {
       linkedinApiBaseUrl: 'http://127.0.0.1:9996',
       linkedinApiVersion: '202611',
       linkedinPublishesPerHour: 7,
+      linkedinGenerationsPerMinute: 9,
     });
   });
 

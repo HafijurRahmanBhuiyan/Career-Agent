@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { AuditAction } from '../../generated/prisma/client';
 import { ApiErrorException } from '../../common/api-error.exception';
 import { ApiErrorCode } from '../../common/error-codes';
@@ -9,6 +10,17 @@ import type { RequestMetadata } from '../auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { OAuthConnectionService } from '../integrations/oauth-connection.service';
+import { AiService } from '../ai/ai.service';
+import type { LlmMessage } from '../ai/providers/llm-provider';
+import { TaskType } from '../../generated/prisma/client';
+import type { LinkedInGenerateDto } from './dto/linkedin.dto';
+import {
+  buildLinkedInPostMessages,
+  buildRepoPostSource,
+  generatedPostRetryKind,
+  isLinkedinAnalysisStale,
+  validateGeneratedPost,
+} from './linkedin-ai.helpers';
 import {
   buildPostUrl,
   normalizePostContent,
@@ -31,6 +43,7 @@ export class LinkedInService {
     private readonly connections: OAuthConnectionService,
     private readonly redis: RedisService,
     private readonly audit: AuditService,
+    private readonly ai: AiService,
   ) {}
 
   async list(userId: string) {
@@ -39,6 +52,7 @@ export class LinkedInService {
       where: { userId },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: MAX_POSTS,
+      include: { sourceRepo: { select: { fullName: true, htmlUrl: true } } },
     });
     return { items: rows.map((row) => this.toItem(row)), maxPosts: MAX_POSTS };
   }
@@ -68,7 +82,7 @@ export class LinkedInService {
     });
   }
 
-  async update(userId: string, id: string, version: number, value: unknown) {
+  async update(userId: string, id: string, version: number, value: unknown, aiAssisted = false) {
     let content: string;
     try {
       content = normalizePostContent(value);
@@ -93,6 +107,7 @@ export class LinkedInService {
           ? { status: 'DRAFT', approvedHash: null, approvedAt: null, errorCode: null }
           : {}),
         version: { increment: 1 },
+        ...(aiAssisted ? { aiGenerated: true } : {}),
       },
     });
     if (!result.count) throw conflict();
@@ -106,6 +121,257 @@ export class LinkedInService {
       where: { id, userId, status: { not: 'PUBLISHING' } },
     });
     if (!result.count) throw conflict();
+  }
+
+  async sources(userId: string) {
+    const [connection, repos] = await Promise.all([
+      this.connections.findGithub(userId),
+      this.prisma.githubRepo.findMany({
+        where: { userId },
+        orderBy: [{ pushedAt: { sort: 'desc', nulls: 'last' } }, { fullName: 'asc' }],
+        take: 300,
+        select: {
+          id: true,
+          githubRepoId: true,
+          fullName: true,
+          description: true,
+          language: true,
+          htmlUrl: true,
+          pushedAt: true,
+          isFork: true,
+          isArchived: true,
+        },
+      }),
+    ]);
+    const ids = repos.map((repo) => repo.id);
+    const [analyses, tasks] = ids.length
+      ? await Promise.all([
+          this.prisma.repoAnalysis.findMany({ where: { userId, repoId: { in: ids } } }),
+          this.prisma.taskRun.findMany({
+            where: { userId, type: TaskType.REPO_ANALYSIS, refId: { in: ids } },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          }),
+        ])
+      : [[], []];
+    const analysisByRepo = new Map(analyses.map((analysis) => [analysis.repoId, analysis]));
+    const taskByRepo = new Map<string, (typeof tasks)[number]>();
+    for (const task of tasks)
+      if (task.refId && !taskByRepo.has(task.refId)) taskByRepo.set(task.refId, task);
+    return {
+      githubConnected: connection?.status === 'ACTIVE',
+      repos: repos.map((repo) => {
+        const analysis = analysisByRepo.get(repo.id);
+        const task = taskByRepo.get(repo.id);
+        return {
+          id: repo.githubRepoId.toString(),
+          fullName: repo.fullName,
+          description: repo.description,
+          language: repo.language,
+          htmlUrl: repo.htmlUrl,
+          pushedAt: repo.pushedAt?.toISOString() ?? null,
+          isFork: repo.isFork,
+          isArchived: repo.isArchived,
+          analysis: analysis
+            ? {
+                analyzedAt: analysis.analyzedAt.toISOString(),
+                headSha: analysis.headSha,
+                stale: isLinkedinAnalysisStale(repo.pushedAt, analysis.analyzedAt),
+              }
+            : null,
+          task: task
+            ? {
+                id: task.id,
+                status: task.status,
+                progress: task.progress,
+                errorCode: task.errorCode,
+                attempts: task.attempts,
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  async generatePost(userId: string, dto: LinkedInGenerateDto, requestId: string | null) {
+    const rateKey = `linkedin:generate:rate:${userId}`;
+    const lockKey = `linkedin:generate:lock:${userId}`;
+    let rate;
+    let owner: string;
+    try {
+      rate = await this.redis.incrementFixedWindow(rateKey, 60);
+      if (rate.count > this.config.linkedinGenerationsPerMinute)
+        throw apiError(429, ApiErrorCode.RATE_LIMITED, 'LinkedIn generation limit reached');
+      owner = randomUUID();
+      const result = await this.redis.client.set(lockKey, owner, 'EX', 60, 'NX');
+      if (result !== 'OK')
+        throw apiError(429, ApiErrorCode.RATE_LIMITED, 'A LinkedIn generation is already running');
+    } catch (error) {
+      if (error instanceof ApiErrorException) throw error;
+      throw apiError(
+        503,
+        ApiErrorCode.SERVICE_UNAVAILABLE,
+        'LinkedIn generation is temporarily unavailable',
+      );
+    }
+
+    try {
+      let source: string;
+      let repoRowId: string | null = null;
+      let allowedHashtags: string[] | undefined;
+      let messages: LlmMessage[];
+      let feature: string;
+      if (dto.mode === 'REPO') {
+        let githubRepoId: bigint;
+        try {
+          githubRepoId = BigInt(dto.repoId!);
+        } catch {
+          throw apiError(404, ApiErrorCode.NOT_FOUND, 'Repository not found');
+        }
+        const repo = await this.prisma.githubRepo.findFirst({
+          where: { userId, githubRepoId },
+        });
+        if (!repo) throw apiError(404, ApiErrorCode.NOT_FOUND, 'Repository not found');
+        repoRowId = repo.id;
+        const analysis = await this.prisma.repoAnalysis.findFirst({
+          where: { userId, repoId: repo.id },
+        });
+        if (!analysis)
+          throw new ApiErrorException(
+            409,
+            ApiErrorCode.ANALYSIS_REQUIRED,
+            'Analyze this repository before writing a post',
+            [{ field: 'repoId', message: dto.repoId! }],
+          );
+        const repoSource = buildRepoPostSource({
+          repo,
+          analysis: {
+            ...(analysis.result as Record<string, unknown>),
+            languages: analysis.languages,
+          },
+          includeRepoLink: dto.includeRepoLink !== false,
+        });
+        allowedHashtags = [
+          ...(repoSource.primaryLanguage ? [repoSource.primaryLanguage] : []),
+          ...Object.keys(repoSource.languagePercentages),
+          ...repoSource.technologies,
+        ];
+        source = JSON.stringify(repoSource);
+        messages = buildLinkedInPostMessages({
+          mode: dto.mode,
+          tone: dto.tone,
+          language: dto.language,
+          source: repoSource,
+          ...(dto.angle ? { angle: dto.angle } : {}),
+        });
+        feature = 'linkedin-post-repo';
+      } else if (dto.mode === 'NOTES') {
+        source = dto.notes!;
+        messages = buildLinkedInPostMessages({
+          mode: dto.mode,
+          tone: dto.tone,
+          language: dto.language,
+          source,
+          postType: dto.postType ?? 'GENERAL',
+        });
+        feature = 'linkedin-post-notes';
+      } else {
+        source = dto.content!;
+        messages = buildLinkedInPostMessages({
+          mode: dto.mode,
+          tone: dto.tone,
+          language: dto.language,
+          source,
+        });
+        feature = 'linkedin-post-polish';
+      }
+
+      let result: Awaited<ReturnType<AiService['generate']>> | null = null;
+      let invalidJsonRetried = false;
+      let shorterRetried = false;
+      let retryMessages: LlmMessage[] = messages;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        result = await this.ai.generate(userId, {
+          feature,
+          messages: retryMessages,
+          temperature: 0.5,
+          maxTokens: 1500,
+          reasoningEffort: 'low',
+          requestId,
+        });
+        const retryKind = generatedPostRetryKind(result.text, result.finishReason);
+        if (retryKind === 'JSON' && !invalidJsonRetried) {
+          invalidJsonRetried = true;
+          retryMessages = [
+            ...messages,
+            { role: 'assistant', content: result.text },
+            {
+              role: 'user',
+              content:
+                'Your previous answer was not valid JSON. Return exactly one valid JSON object with a string post field. Do not repeat the source data.',
+            },
+          ];
+          continue;
+        }
+        if (retryKind === 'SHORTER' && !shorterRetried) {
+          shorterRetried = true;
+          retryMessages = [
+            ...messages,
+            { role: 'assistant', content: result.text },
+            {
+              role: 'user',
+              content:
+                'Your previous answer was truncated or too long. Return a complete shorter JSON object with a post of at most 2500 characters. Do not repeat the source data.',
+            },
+          ];
+          continue;
+        }
+        break;
+      }
+      const validated = validateGeneratedPost(result?.text ?? '', source, allowedHashtags);
+      if ('error' in validated)
+        throw apiError(
+          502,
+          ApiErrorCode.AI_INVALID_RESPONSE,
+          'AI returned an unusable LinkedIn post',
+        );
+      this.logger.log({ requestId, mode: dto.mode, droppedClaims: validated.droppedClaims });
+      if (dto.mode === 'POLISH')
+        return { text: validated.post, droppedClaims: validated.droppedClaims };
+      const post = await this.createGenerated(userId, validated.post, repoRowId);
+      return { post, droppedClaims: validated.droppedClaims };
+    } finally {
+      await this.redis.client
+        .eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+          1,
+          lockKey,
+          owner,
+        )
+        .catch(() => undefined);
+    }
+  }
+
+  private async createGenerated(userId: string, value: string, sourceRepoId: string | null) {
+    const content = normalizePostContent(value);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<
+        Array<{ locked: number }>
+      >`WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtext(${userId}), hashtext('linkedin-posts')) AS locked) SELECT 1::int AS locked FROM lock`;
+      const count = await tx.linkedInPost.count({ where: { userId } });
+      if (count >= MAX_POSTS)
+        throw apiError(422, ApiErrorCode.LIMIT_REACHED, 'You have reached the 100 post limit');
+      const post = await tx.linkedInPost.create({
+        data: {
+          userId,
+          content,
+          contentHash: postContentHash(content),
+          aiGenerated: true,
+          sourceRepoId,
+        },
+        include: { sourceRepo: { select: { fullName: true, htmlUrl: true } } },
+      });
+      return this.toItem(post);
+    });
   }
 
   async approve(userId: string, id: string, version: number, metadata: RequestMetadata) {
@@ -355,7 +621,10 @@ export class LinkedInService {
     }
   }
   private async owned(userId: string, id: string) {
-    const post = await this.prisma.linkedInPost.findFirst({ where: { id, userId } });
+    const post = await this.prisma.linkedInPost.findFirst({
+      where: { id, userId },
+      include: { sourceRepo: { select: { fullName: true, htmlUrl: true } } },
+    });
     if (!post) throw apiError(404, ApiErrorCode.NOT_FOUND, 'Post not found');
     return post;
   }
@@ -369,6 +638,8 @@ export class LinkedInService {
     createdAt: Date;
     updatedAt: Date;
     publishedAt: Date | null;
+    aiGenerated?: boolean;
+    sourceRepo?: { fullName: string; htmlUrl: string } | null;
   }) {
     return {
       id: row.id,
@@ -380,6 +651,8 @@ export class LinkedInService {
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       publishedAt: row.publishedAt?.toISOString() ?? null,
+      aiGenerated: row.aiGenerated ?? false,
+      sourceRepo: row.sourceRepo ?? null,
     };
   }
 }

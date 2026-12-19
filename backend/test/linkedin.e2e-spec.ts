@@ -7,7 +7,11 @@ import { sessionCookieName } from '../src/modules/auth/cookies';
 import { SessionService } from '../src/modules/auth/session.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RedisService } from '../src/redis/redis.service';
-import { createTestApp, resetAuthDatabase } from './test-utils';
+import {
+  toLinkedInCommentary,
+  fromLinkedInCommentary,
+} from '../src/modules/linkedin/linkedin.helpers';
+import { captureStdout, createTestApp, resetAuthDatabase } from './test-utils';
 
 describe('LinkedIn integration and publishing API (e2e)', () => {
   let app: NestFastifyApplication;
@@ -24,7 +28,13 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
   }> = [];
   let publishStatus = 201;
   let publishProviderCode: string | null = null;
+  let tokenStatus = 200;
+  let tokenScope = 'openid profile w_member_social';
+  let tokenSub = 'member-test-sub';
+  let tokenRequests = 0;
+  let publishDelayMs = 0;
   const accessToken = 'test-only-linkedin-access-token-never-log';
+  const logs = captureStdout();
   let userCounter = 0;
 
   function parseJson<T>(body: string): T {
@@ -40,12 +50,13 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
         response.setHeader('content-type', 'application/json');
         if (url.pathname === '/oauth/v2/accessToken' && request.method === 'POST') {
-          response.writeHead(200);
+          tokenRequests += 1;
+          response.writeHead(tokenStatus);
           response.end(
             JSON.stringify({
               access_token: accessToken,
               expires_in: 5184000,
-              scope: 'openid profile w_member_social',
+              scope: tokenScope,
             }),
           );
           return;
@@ -54,7 +65,7 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
           response.writeHead(200);
           response.end(
             JSON.stringify({
-              sub: 'member-test-sub',
+              sub: tokenSub,
               name: 'LinkedIn Test Member',
               picture: 'https://images.example.test/member.png',
             }),
@@ -68,6 +79,7 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
             version: request.headers['linkedin-version'] as string | undefined,
             restli: request.headers['x-restli-protocol-version'] as string | undefined,
           });
+          if (publishDelayMs) await new Promise((resolve) => setTimeout(resolve, publishDelayMs));
           if (publishStatus === 201) {
             response.writeHead(201, { 'x-restli-id': `urn:li:share:${publishRequests.length}` });
             response.end();
@@ -88,6 +100,8 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
       LINKEDIN_CLIENT_SECRET: 'test-linkedin-secret',
       LINKEDIN_OAUTH_BASE_URL: fakeBaseUrl,
       LINKEDIN_API_BASE_URL: fakeBaseUrl,
+      RATE_LIMIT_MAX: '1000',
+      LOG_LEVEL: 'info',
     }));
     prisma = app.get(PrismaService);
     sessions = app.get(SessionService);
@@ -98,6 +112,12 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
     publishRequests = [];
     publishStatus = 201;
     publishProviderCode = null;
+    tokenStatus = 200;
+    tokenScope = 'openid profile w_member_social';
+    tokenSub = 'member-test-sub';
+    tokenRequests = 0;
+    publishDelayMs = 0;
+    logs.logs.length = 0;
     await clearLinkedinKeys();
   });
   afterAll(async () => {
@@ -109,6 +129,8 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
       );
     } catch {
       /* preserve test failure */
+    } finally {
+      logs.restore();
     }
   });
 
@@ -166,15 +188,27 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
     const started = await request('POST', '/api/v1/integrations/linkedin/connect', auth);
     expect(started.statusCode).toBe(200);
     const authorize = new URL(parseJson<{ authorizeUrl: string }>(started.body).authorizeUrl);
+    expect(authorize.origin).toBe(new URL(config.linkedinOauthBaseUrl).origin);
+    expect(authorize.pathname).toBe('/oauth/v2/authorization');
+    expect(authorize.searchParams.get('client_id')).toBe('test-linkedin-client');
+    expect(authorize.searchParams.get('redirect_uri')).toBe(
+      `${config.webOrigin}/api/v1/integrations/linkedin/callback`,
+    );
+    const state = authorize.searchParams.get('state');
+    expect(state).toMatch(/^[A-Za-z0-9_-]{40,}$/);
     expect(authorize.searchParams.get('scope')).toBe('openid profile w_member_social');
     expect(authorize.searchParams.get('response_type')).toBe('code');
     const callback = await request(
       'GET',
-      `/api/v1/integrations/linkedin/callback?state=${encodeURIComponent(authorize.searchParams.get('state')!)}&code=temporary-code&iss=${encodeURIComponent('https://www.linkedin.com')}&unknown=ignored`,
+      `/api/v1/integrations/linkedin/callback?state=${encodeURIComponent(state!)}&code=temporary-code&iss=${encodeURIComponent('https://www.linkedin.com')}&unknown=ignored`,
       auth,
     );
     expect(callback.statusCode).toBe(302);
     expect(callback.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    expect(callback.body).not.toContain('temporary-code');
+    expect(callback.body).not.toContain(state);
+    expect(logs.logs.join('\n')).not.toContain(state);
+    expect(logs.logs.join('\n')).not.toContain('test-linkedin-secret');
     const status = await request('GET', '/api/v1/integrations/linkedin', auth);
     expect(
       parseJson<{
@@ -276,7 +310,11 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
       author: 'urn:li:person:member-test-sub',
       visibility: 'PUBLIC',
       lifecycleState: 'PUBLISHED',
+      distribution: { feedDistribution: 'MAIN_FEED' },
+      isReshareDisabledByAuthor: false,
+      commentary: toLinkedInCommentary(content),
     });
+    expect(fromLinkedInCommentary(String(sent.body.commentary))).toBe(content);
     expect(results.some((result) => result.statusCode === 200)).toBe(true);
     const history = await request('GET', '/api/v1/linkedin/posts', auth);
     const post = parseJson<{ items: Array<{ status: string; postUrl: string }> }>(history.body)
@@ -434,5 +472,297 @@ describe('LinkedIn integration and publishing API (e2e)', () => {
       expect(response.statusCode).toBe(index < 5 ? 200 : 429);
     }
     expect(publishRequests).toHaveLength(5);
+  });
+
+  it('rejects missing, wrong, replayed, and cross-user OAuth state without exchanging a token', async () => {
+    const first = await login();
+    const second = await login();
+    const before = tokenRequests;
+    for (const path of [
+      '/api/v1/integrations/linkedin/callback?code=x',
+      '/api/v1/integrations/linkedin/callback?state=wrong-state&code=x',
+    ]) {
+      const response = await request('GET', path, first);
+      expect(response.statusCode).toBe(302);
+      expect(response.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    }
+    const started = await request('POST', '/api/v1/integrations/linkedin/connect', first);
+    const state = new URL(
+      parseJson<{ authorizeUrl: string }>(started.body).authorizeUrl,
+    ).searchParams.get('state');
+    if (!state) throw new Error('Expected OAuth state');
+    const crossUser = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=x`,
+      second,
+    );
+    expect(crossUser.statusCode).toBe(302);
+    const replay = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=x`,
+      first,
+    );
+    expect(replay.statusCode).toBe(302);
+    expect(tokenRequests).toBe(before);
+    expect(await prisma.oAuthConnection.count({ where: { provider: 'LINKEDIN' } })).toBe(0);
+  });
+
+  it('handles access denial, token exchange failure, missing scope, and issuer mismatch safely', async () => {
+    const auth = await login();
+    const start = async () => {
+      const response = await request('POST', '/api/v1/integrations/linkedin/connect', auth);
+      return new URL(
+        parseJson<{ authorizeUrl: string }>(response.body).authorizeUrl,
+      ).searchParams.get('state')!;
+    };
+    let state = await start();
+    let response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&error=access_denied`,
+      auth,
+    );
+    expect(response.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    expect(tokenRequests).toBe(0);
+
+    state = await start();
+    tokenStatus = 500;
+    response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=exchange-fails`,
+      auth,
+    );
+    expect(response.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    expect(
+      parseJson<{ flash: { code: string } }>(
+        (await request('GET', '/api/v1/integrations/linkedin', auth)).body,
+      ).flash.code,
+    ).toBe('exchange_failed');
+
+    tokenStatus = 200;
+    tokenScope = 'openid profile';
+    state = await start();
+    response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=no-publish-scope`,
+      auth,
+    );
+    expect(response.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    expect(await prisma.oAuthConnection.count({ where: { provider: 'LINKEDIN' } })).toBe(0);
+    expect(
+      parseJson<{ flash: { code: string } }>(
+        (await request('GET', '/api/v1/integrations/linkedin', auth)).body,
+      ).flash.code,
+    ).toBe('scope_missing');
+
+    const beforeIssuerMismatch = tokenRequests;
+    tokenScope = 'openid profile w_member_social';
+    state = await start();
+    response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=ignored&iss=https%3A%2F%2Fevil.example`,
+      auth,
+    );
+    expect(response.headers.location).toBe(`${config.webOrigin}/#linkedin`);
+    expect(tokenRequests).toBe(beforeIssuerMismatch);
+    expect(
+      parseJson<{ flash: { code: string } }>(
+        (await request('GET', '/api/v1/integrations/linkedin', auth)).body,
+      ).flash.code,
+    ).toBe('issuer_mismatch');
+  });
+
+  it('accepts an absent issuer and rejects an account already owned by another user', async () => {
+    const first = await login();
+    let started = await request('POST', '/api/v1/integrations/linkedin/connect', first);
+    let state = new URL(
+      parseJson<{ authorizeUrl: string }>(started.body).authorizeUrl,
+    ).searchParams.get('state')!;
+    let response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=accepted-without-iss`,
+      first,
+    );
+    expect(response.statusCode).toBe(302);
+    expect(
+      await prisma.oAuthConnection.count({ where: { userId: first.userId, provider: 'LINKEDIN' } }),
+    ).toBe(1);
+
+    const second = await login();
+    started = await request('POST', '/api/v1/integrations/linkedin/connect', second);
+    state = new URL(
+      parseJson<{ authorizeUrl: string }>(started.body).authorizeUrl,
+    ).searchParams.get('state')!;
+    response = await request(
+      'GET',
+      `/api/v1/integrations/linkedin/callback?state=${state}&code=account-in-use`,
+      second,
+    );
+    expect(response.statusCode).toBe(302);
+    expect(
+      await prisma.oAuthConnection.count({
+        where: { userId: second.userId, provider: 'LINKEDIN' },
+      }),
+    ).toBe(0);
+    expect(
+      parseJson<{ flash: { code: string } }>(
+        (await request('GET', '/api/v1/integrations/linkedin', second)).body,
+      ).flash.code,
+    ).toBe('account_in_use');
+  });
+
+  it('supports draft CRUD, optimistic conflicts, the 100-post cap, and local history after disconnect', async () => {
+    const auth = await login();
+    await connect(auth);
+    const draft = await createDraft(auth, 'first draft');
+    const changed = await request('PUT', `/api/v1/linkedin/posts/${draft.id}`, auth, {
+      version: draft.version,
+      content: 'edited draft',
+    });
+    expect(changed.statusCode).toBe(200);
+    const stale = await request('PUT', `/api/v1/linkedin/posts/${draft.id}`, auth, {
+      version: draft.version,
+      content: 'stale update',
+    });
+    expect(stale.statusCode).toBe(409);
+    expect((await request('DELETE', `/api/v1/linkedin/posts/${draft.id}`, auth)).statusCode).toBe(
+      204,
+    );
+    expect(await prisma.linkedInPost.count({ where: { id: draft.id } })).toBe(0);
+    await createDraft(auth, 'replacement draft');
+    const remaining = await Promise.all(
+      Array.from({ length: 99 }, (_, index) =>
+        request('POST', '/api/v1/linkedin/posts', auth, { content: `post ${index}` }),
+      ),
+    );
+    expect(remaining.every((item) => item.statusCode === 201)).toBe(true);
+    expect(
+      (await request('POST', '/api/v1/linkedin/posts', auth, { content: '101st post' })).statusCode,
+    ).toBe(422);
+    await request('DELETE', '/api/v1/integrations/linkedin', auth);
+    expect((await request('GET', '/api/v1/linkedin/posts', auth)).statusCode).toBe(200);
+    expect(await prisma.linkedInPost.count({ where: { userId: auth.userId } })).toBe(100);
+  });
+
+  it('consumes approval after success or failure and safely maps timeout and version errors', async () => {
+    const auth = await login();
+    await connect(auth);
+    let draft = await createDraft(auth, 'successful one-use approval');
+    let approved = await approveDraft(auth, draft);
+    let response = await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+      version: approved.version,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(
+      (
+        await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+          version: approved.version,
+        })
+      ).statusCode,
+    ).toBe(409);
+
+    publishStatus = 426;
+    publishProviderCode = 'NONEXISTENT_VERSION';
+    draft = await createDraft(auth, 'failed one-use approval');
+    approved = await approveDraft(auth, draft);
+    response = await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+      version: approved.version,
+    });
+    expect(parseJson<{ post: { errorCode: string } }>(response.body).post.errorCode).toBe(
+      'PUBLISH_REJECTED',
+    );
+    expect(logs.logs.join('\n')).toContain('NONEXISTENT_VERSION');
+    expect(response.body).not.toContain('NONEXISTENT_VERSION');
+    expect(logs.logs.join('\n')).not.toContain('failed one-use approval');
+    expect(logs.logs.join('\n')).not.toContain(accessToken);
+    expect(
+      (
+        await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+          version: approved.version,
+        })
+      ).statusCode,
+    ).toBe(409);
+
+    publishStatus = 201;
+    publishProviderCode = null;
+    publishDelayMs = 9000;
+    draft = await createDraft(auth, 'timeout outcome');
+    approved = await approveDraft(auth, draft);
+    response = await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+      version: approved.version,
+    });
+    expect(parseJson<{ post: { errorCode: string } }>(response.body).post.errorCode).toBe(
+      'PUBLISH_UNCERTAIN',
+    );
+    expect(publishRequests).toHaveLength(3);
+  });
+
+  it('cascades user deletion and enforces database post checks', async () => {
+    const auth = await login();
+    const draft = await createDraft(auth, 'constraint seed');
+    await expect(
+      prisma.linkedInPost.update({ where: { id: draft.id }, data: { content: '' } }),
+    ).rejects.toThrow();
+    await expect(
+      prisma.linkedInPost.update({ where: { id: draft.id }, data: { version: 0 } }),
+    ).rejects.toThrow();
+    await prisma.user.delete({ where: { id: auth.userId } });
+    expect(await prisma.linkedInPost.count({ where: { userId: auth.userId } })).toBe(0);
+  });
+
+  it('does not publish an old body when approval races an edit, and sweeps stale publishing rows', async () => {
+    const auth = await login();
+    await connect(auth);
+    const original = 'original text that must not publish';
+    const edited = 'new text after concurrent edit';
+    const draft = await createDraft(auth, original);
+    // Sending both writes concurrently makes the winner depend on database
+    // scheduling: when approval wins, the old body is legitimately approved and
+    // publishing it is correct, so the assertion below is not stable. Land the
+    // edit first, then replay the approval that raced it with the stale version.
+    const edit = await request('PUT', `/api/v1/linkedin/posts/${draft.id}`, auth, {
+      version: draft.version,
+      content: edited,
+    });
+    expect(edit.statusCode).toBe(200);
+    const approval = await request('POST', `/api/v1/linkedin/posts/${draft.id}/approve`, auth, {
+      version: draft.version,
+    });
+    expect(approval.statusCode).toBe(409);
+    const current = await prisma.linkedInPost.findUniqueOrThrow({ where: { id: draft.id } });
+    expect(current.status).toBe('DRAFT');
+    expect(current.content).toBe(edited);
+    expect(
+      (
+        await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+          version: current.version,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(publishRequests).toHaveLength(0);
+
+    const approved = await approveDraft(auth, current);
+    const result = await request('POST', `/api/v1/linkedin/posts/${draft.id}/publish`, auth, {
+      version: approved.version,
+    });
+    expect(result.statusCode).toBe(200);
+    expect(publishRequests[0]?.body.commentary).toBe(toLinkedInCommentary(edited));
+    expect(publishRequests[0]?.body.commentary).not.toBe(toLinkedInCommentary(original));
+
+    const stuck = await createDraft(auth, 'stuck publishing');
+    const stuckAt = new Date(Date.now() - 3 * 60_000);
+    await prisma.linkedInPost.update({
+      where: { id: stuck.id },
+      data: {
+        status: 'PUBLISHING',
+        approvedHash: 'a'.repeat(64),
+        approvedAt: stuckAt,
+        updatedAt: stuckAt,
+      },
+    });
+    const listed = await request('GET', '/api/v1/linkedin/posts', auth);
+    const swept = parseJson<{ items: Array<{ id: string; status: string; errorCode: string }> }>(
+      listed.body,
+    ).items.find((item) => item.id === stuck.id);
+    expect(swept).toMatchObject({ status: 'FAILED', errorCode: 'PUBLISH_UNCERTAIN' });
   });
 });

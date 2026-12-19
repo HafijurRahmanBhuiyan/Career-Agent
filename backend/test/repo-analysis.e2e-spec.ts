@@ -427,6 +427,26 @@ describe('repository analysis API and worker (e2e)', () => {
     expect(await prisma.taskRun.count()).toBe(before);
   });
 
+  it('analyzes an owned synced repository even when it is not selected', async () => {
+    const { auth, user, connectionId, repo } = await setupUser('unselected-repo@example.test');
+    await prisma.githubRepo.update({
+      where: { id: repo.id },
+      data: { selected: false, selectedAt: null },
+    });
+    const response = await request('POST', '/api/v1/integrations/github/analysis', auth, {
+      repoIds: [repo.githubRepoId.toString()],
+    });
+    expect(response.statusCode).toBe(202);
+    const taskId = (JSON.parse(response.body) as { tasks: Array<{ id: string }> }).tasks[0]!.id;
+    expect((await waitForTask(auth, taskId)).status).toBe('SUCCEEDED');
+    expect(await prisma.repoAnalysis.findUnique({ where: { repoId: repo.id } })).not.toBeNull();
+    expect(await prisma.githubRepo.findUniqueOrThrow({ where: { id: repo.id } })).toMatchObject({
+      userId: user.id,
+      connectionId,
+      selected: false,
+    });
+  });
+
   it('isolates tasks and analyses when both users have the same GitHub repository id', async () => {
     const owner = await setupUser('same-id-owner@example.test', true, 9001);
     const other = await setupUser('same-id-other@example.test', true, 9001);

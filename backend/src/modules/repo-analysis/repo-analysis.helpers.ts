@@ -589,7 +589,7 @@ function supportedTechnology(value: string, signals: AnalysisSignals, source: st
   );
 }
 
-function containsUnsupportedFacts(value: string, source: string): boolean {
+export function containsUnsupportedGroundedFacts(value: string, source: string): boolean {
   const sourceTokens = source.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   const hasTokens = (fact: string) => {
     const tokens = fact.toLowerCase().match(/[a-z0-9]+/g) ?? [];
@@ -627,7 +627,7 @@ function cleanGroundedSentences(value: string, source: string): string {
           sentence,
         ),
     )
-    .filter((sentence) => !containsUnsupportedFacts(sentence, source))
+    .filter((sentence) => !containsUnsupportedGroundedFacts(sentence, source))
     .join(' ')
     .trim();
 }
@@ -668,7 +668,7 @@ export function validateAnalysisDetailed(
     Array.isArray(value)
       ? value
           .map((item) => safeText(item, 200))
-          .filter((item) => item && !containsUnsupportedFacts(item, source))
+          .filter((item) => item && !containsUnsupportedGroundedFacts(item, source))
           .slice(0, maxItems)
       : [];
   return {

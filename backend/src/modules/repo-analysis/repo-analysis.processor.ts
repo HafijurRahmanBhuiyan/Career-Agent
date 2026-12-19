@@ -160,7 +160,7 @@ export class RepoAnalysisProcessor {
   ): Promise<void> {
     setStage('load');
     const repo = await this.prisma.githubRepo.findFirst({
-      where: { id: repoRowId, userId, selected: true },
+      where: { id: repoRowId, userId },
     });
     if (!repo) throw new RepoAnalysisError('REPO_UNAVAILABLE', false);
     const connection = await this.githubConnections.findGithub(userId);

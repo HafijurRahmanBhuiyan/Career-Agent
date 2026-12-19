@@ -1,11 +1,11 @@
 # Career Agent architecture
 
-## Current state (Phase 10)
+## Current state (Phase 10b)
 
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
 - REST API under `/api/v1` with URI versioning.
-- BullMQ `repo-analysis` queue, a separately runnable worker process, durable task status and grounded analysis of selected public GitHub repositories.
+- BullMQ `repo-analysis` queue, a separately runnable worker process, durable task status and grounded analysis of a user's synced public GitHub repositories (explicit ids need not be selected; omitted ids still use selected repositories).
 - Validated environment configuration (zod) and a typed config service.
 - One JSON error envelope for every failure path.
 - Request IDs, structured logging with redaction, Helmet, strict CORS and per-IP rate limiting.
@@ -13,7 +13,7 @@ The repository contains a finished React + Vite frontend at the root and a NestJ
 - Local PostgreSQL 18 and Redis 8 through root Docker Compose, with credentials supplied from `backend/.env`.
 - Prisma 7 schema, committed migrations and a global `PrismaService`; a global `RedisService` for connection health.
 - Real database integration tests and OpenAPI docs in development.
-- Session-protected profile, CV, AI provider, job discovery, GitHub, and LinkedIn APIs use PostgreSQL. LinkedIn uses OIDC plus `w_member_social`, encrypted tokens, text-only drafts and explicit exact-text approval before publishing. It never reads the member feed. CVs are independent snapshots and PDFs are generated in the API process. AI keys and OAuth tokens are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots. GitHub OAuth is read-only and syncs only public repositories.
+- Session-protected profile, CV, AI provider, job discovery, GitHub, and LinkedIn APIs use PostgreSQL. LinkedIn uses OIDC plus `w_member_social`, encrypted tokens, server-side drafts, repository/notes/polish AI writing, and explicit exact-text approval before publishing. AI output remains a draft; the member feed is never read. CVs are independent snapshots and PDFs are generated in the API process. AI keys and OAuth tokens are encrypted at rest; the AI layer has guarded provider adapters, fallback routing, usage limits and fixed connection tests, with no generic prompt endpoint. Job search uses Adzuna, Arbeitnow and Remote OK with Redis caching, deterministic profile matching and user-owned saved/tracked snapshots. GitHub OAuth is read-only and syncs only public repositories.
 - AI usage limits include a rolling per-user 24-hour token budget, a Redis request counter shared by API and worker processes, and sanitized provider-reported snapshots. Per-user budget settings live in PostgreSQL; provider snapshots live in Redis only. See [AI usage and limits](ai-usage-limits.md).
 
 ## Logging policy

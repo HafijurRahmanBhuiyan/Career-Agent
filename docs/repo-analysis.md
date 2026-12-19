@@ -1,6 +1,6 @@
 # GitHub repository analysis
 
-Phase 9 analyzes selected public GitHub repositories in a background worker. Only a grounded summary is returned. It does not write to GitHub or to the user's profile or CV. Analysis source text, prompts and model output are not persisted in task rows, Redis payloads, usage records, API errors or application logs. The stored analysis contains the validated result, languages, commit SHA, provider/model metadata, file count and truncation flag.
+Phase 9 analyzes public GitHub repositories synced to the user's account in a background worker. A user can analyze any of their synced repositories whether it is currently selected or not; explicit `repoIds` are resolved by `user_id` and repository identity. When `repoIds` is omitted, the API keeps the existing default of all selected repositories. Foreign and unknown ids return 404 without creating tasks. Only a grounded summary is returned. It does not write to GitHub or to the user's profile or CV. Analysis source text, prompts and model output are not persisted in task rows, Redis payloads, usage records, API errors or application logs. The stored analysis contains the validated result, languages, commit SHA, provider/model metadata, file count and truncation flag.
 
 ## Verified GitHub REST behavior
 

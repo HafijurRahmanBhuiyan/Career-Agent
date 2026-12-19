@@ -195,6 +195,9 @@ export class AppConfigService {
   get linkedinPublishesPerHour(): number {
     return this.values.linkedinPublishesPerHour;
   }
+  get linkedinGenerationsPerMinute(): number {
+    return this.values.linkedinGenerationsPerMinute;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

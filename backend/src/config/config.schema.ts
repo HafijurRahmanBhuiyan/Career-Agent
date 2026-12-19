@@ -162,6 +162,7 @@ const rawEnvSchema = z
       .regex(/^\d{6}$/)
       .default('202611'),
     LINKEDIN_PUBLISHES_PER_HOUR: z.coerce.number().int().min(1).max(60).default(5),
+    LINKEDIN_GENERATIONS_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(6),
     OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
@@ -371,6 +372,7 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   linkedinApiBaseUrl: env.LINKEDIN_API_BASE_URL ?? 'https://api.linkedin.com',
   linkedinApiVersion: env.LINKEDIN_API_VERSION,
   linkedinPublishesPerHour: env.LINKEDIN_PUBLISHES_PER_HOUR,
+  linkedinGenerationsPerMinute: env.LINKEDIN_GENERATIONS_PER_MINUTE,
   oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
   githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
   workerConcurrency: env.WORKER_CONCURRENCY,
