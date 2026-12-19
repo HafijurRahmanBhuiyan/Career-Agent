@@ -106,3 +106,9 @@ main{padding:20px 16px 50px}.g2,.g3,.cvw,.fg{grid-template-columns:1fr}.kan{grid
 main{min-width:0}
 .g2>*,.g3>*,.fg>*,.cvw>*,.kan>*{min-width:0}
 .li{overflow-wrap:anywhere}
+
+/* Small-screen safety: long names, links and dates wrap inside their card */
+.card{overflow-wrap:anywhere}
+#cvp{overflow-wrap:anywhere}
+#cvp .e .d{white-space:normal;max-width:45%;text-align:right}
+@media(max-width:560px){#cvp{padding:22px 16px}}
