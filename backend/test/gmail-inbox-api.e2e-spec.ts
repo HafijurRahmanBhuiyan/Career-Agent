@@ -144,7 +144,55 @@ describe('Gmail inbox API (e2e)', () => {
     expect(summary.statusCode).toBe(200);
     expect(JSON.parse(summary.body)).toMatchObject({ total: 0, unhandledActions: 0 });
     expect(list.statusCode).toBe(200);
-    expect(JSON.parse(list.body)).toEqual({ items: [], nextCursor: null });
+    expect(JSON.parse(list.body)).toEqual({ items: [], nextCursor: null, jobAlertCount: 0 });
+  });
+
+  it('cleans only this user’s local job-alert copies and marks their Gmail ids seen', async () => {
+    const { session, connection } = await connected();
+    const alert = await seedEmail(connection.id, session.user.id, {
+      gmailMessageId: 'cleanup-job-alert',
+      subject: 'New jobs for you',
+    });
+    await fx.prisma.emailMessage.update({
+      where: { id: alert.id },
+      data: { fromAddress: 'jobalerts-noreply@linkedin.com' },
+    });
+    const personal = await seedEmail(connection.id, session.user.id, {
+      gmailMessageId: 'cleanup-personal-event',
+      subject: 'Your application to Acme at Example',
+    });
+    await fx.prisma.emailMessage.update({
+      where: { id: personal.id },
+      data: { fromAddress: 'jobalerts-noreply@linkedin.com' },
+    });
+    const other = await fx.session();
+    await fx.createAiProvider(other.user.id);
+    fx.userinfo = { sub: 'gmail-other-user-sub', email: 'gmail.other@example.test' };
+    await fx.connect(other);
+    const otherConnection = await fx.prisma.oAuthConnection.findFirstOrThrow({
+      where: { userId: other.user.id, provider: 'GMAIL' },
+    });
+    const otherAlert = await seedEmail(otherConnection.id, other.user.id, {
+      gmailMessageId: 'other-job-alert',
+      subject: 'Recommended jobs',
+    });
+    await fx.prisma.emailMessage.update({
+      where: { id: otherAlert.id },
+      data: { fromAddress: 'jobs-listings@linkedin.com' },
+    });
+
+    const response = await fx.request('POST', '/api/v1/inbox/cleanup-alerts', session, {});
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toEqual({ removed: 1 });
+    expect(await fx.prisma.emailMessage.findUnique({ where: { id: alert.id } })).toBeNull();
+    expect(await fx.prisma.emailMessage.findUnique({ where: { id: personal.id } })).not.toBeNull();
+    expect(
+      await fx.prisma.emailMessage.findUnique({ where: { id: otherAlert.id } }),
+    ).not.toBeNull();
+    expect(
+      await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'cleanup-job-alert'),
+    ).toBe(1);
+    expect(fx.gmailRequests.every((request) => request.method === 'GET')).toBe(true);
   });
 
   it('paginates 60 inbox rows without duplicates or gaps and summarizes upcoming dates', async () => {
@@ -285,7 +333,7 @@ describe('Gmail inbox API (e2e)', () => {
       handled: true,
     });
     const remove = await fx.request('DELETE', `/api/v1/inbox/emails/${foreign.id}`, other);
-    expect(JSON.parse(list.body)).toEqual({ items: [], nextCursor: null });
+    expect(JSON.parse(list.body)).toEqual({ items: [], nextCursor: null, jobAlertCount: 0 });
     expect(JSON.parse(summary.body)).toMatchObject({ total: 0, unhandledActions: 0 });
     expect(taskResponse.statusCode).toBe(404);
     expect(JSON.parse(status.body)).toMatchObject({ connected: false, account: null });

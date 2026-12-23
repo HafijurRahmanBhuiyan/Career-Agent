@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { html } from '../lib/html.js';
 import { Hd, Emp } from '../components/Common.js';
-import { getGmailStatus, connectGmail, disconnectGmail, startGmailSync, getInboxSummary, getInboxEmails, setEmailHandled, deleteEmail, getTask, isAllowedGoogleAuthorizeUrl, flashText, gmailWebUrl, createTaskPollScheduler, taskText, getEnabledProviderNames } from '../api/inbox.js';
+import { getGmailStatus, connectGmail, disconnectGmail, startGmailSync, getInboxSummary, getInboxEmails, setEmailHandled, deleteEmail, cleanupJobAlerts, getTask, isAllowedGoogleAuthorizeUrl, flashText, gmailWebUrl, createTaskPollScheduler, taskText, getEnabledProviderNames } from '../api/inbox.js';
 
 const CATS=['All','INTERVIEW','ASSESSMENT','OFFER','APPLICATION_UPDATE','REJECTION','OTHER_CAREER'];
 const LABEL={All:'All',INTERVIEW:'Interviews',ASSESSMENT:'Assessments',OFFER:'Offers',APPLICATION_UPDATE:'Updates',REJECTION:'Rejections',OTHER_CAREER:'Other'};
@@ -10,12 +10,12 @@ const CAT_COLOR={INTERVIEW:'#0a66c2',ASSESSMENT:'#7c5cdb',OFFER:'#1f8f5f',APPLIC
 function fmtDate(v){ if(!v) return ''; try{ return new Date(v).toLocaleString(); }catch{return String(v);} }
 function Inbox({setConn}){
   const [status,setStatus]=useState({loading:true,configured:false,connected:false,status:null,account:null,flash:null,lastSyncedAt:null});
-  const [summary,setSummary]=useState({total:0,unhandledActions:0,byCategory:{},upcoming:[]});
+  const [summary,setSummary]=useState({total:0,unhandledActions:0,jobAlertCount:0,byCategory:{},upcoming:[]});
   const [items,setItems]=useState([]); const [nextCursor,setNextCursor]=useState(null);
   const [cat,setCat]=useState('All'); const [needsActionOnly,setNeedsActionOnly]=useState(false); const [q,setQ]=useState(''); const [qDebounced,setQDebounced]=useState(''); const [showHandled,setShowHandled]=useState(false);
   const [busy,setBusy]=useState(''); const [notice,setNotice]=useState(''); const [err,setErr]=useState(''); const [task,setTask]=useState(null);
   const [ack,setAck]=useState(false); const [deleteImported,setDeleteImported]=useState(true); const [confirmDisconnect,setConfirmDisconnect]=useState(false);
-  const [providers,setProviders]=useState([]); const [confirmDeleteId,setConfirmDeleteId]=useState(null);
+  const [providers,setProviders]=useState([]); const [confirmDeleteId,setConfirmDeleteId]=useState(null); const [confirmCleanupAlerts,setConfirmCleanupAlerts]=useState(false);
   const pollRef=useRef(null);
 
   useEffect(()=>{ const t=setTimeout(()=>setQDebounced(q),300); return ()=>clearTimeout(t); },[q]);
@@ -32,12 +32,14 @@ function Inbox({setConn}){
   const onSync=async()=>{ setBusy('sync'); setErr(''); setNotice(''); try{ const r=await startGmailSync(); const id=r?.task?.id; if(!id){ setBusy(''); return; } const poll=createTaskPollScheduler(async()=>{ const t=await getTask(id); setTask(t); if(t.status==='SUCCEEDED'||t.status==='FAILED'){ pollRef.current?.stop(); setBusy(''); setNotice(taskText(t)); await loadSummary(); await loadList(true,null); } }); pollRef.current=poll; poll.start(); }catch(e){ setErr(e.message||'Could not start sync.'); setBusy(''); } };
   const onToggleHandled=async(item)=>{ try{ const updated=await setEmailHandled(item.id,!item.handled); setItems(arr=>arr.map(x=>x.id===item.id?updated:x)); loadSummary(); }catch(e){ setErr(e.message||'Could not update email.'); } };
   const onDelete=async(id)=>{ if(confirmDeleteId!==id){ setConfirmDeleteId(id); return; } try{ await deleteEmail(id); setItems(arr=>arr.filter(x=>x.id!==id)); setConfirmDeleteId(null); loadSummary(); }catch(e){ setErr(e.message||'Could not remove email.'); } };
+  const onCleanupAlerts=async()=>{ if(!confirmCleanupAlerts){ setConfirmCleanupAlerts(true); return; } try{ const result=await cleanupJobAlerts(); setConfirmCleanupAlerts(false); setNotice(`Removed ${result.removed} job alerts.`); await loadSummary(); await loadList(true,null); }catch(e){ setErr(e.message||'Could not remove job alerts.'); } };
 
   const names=providers;
   return html`<section>
     <${Hd} t="Career Inbox" p="Interview invites, assessments, offers and updates, sorted for you.">
       ${status.connected && html`<div class="row" style=${{gap:8}}>
         <button class="btn s" disabled=${busy==='sync'} onClick=${onSync}>${busy==='sync'?'Syncing...':'Sync now'}</button>
+        ${summary.jobAlertCount>0?html`<button class="btn s" onClick=${onCleanupAlerts}>${confirmCleanupAlerts?'Click again to remove':'Remove job alerts'} (${summary.jobAlertCount})</button>`:''}
         <button class="btn g" disabled=${busy==='disconnect'} onClick=${onDisconnect}>${confirmDisconnect?'Confirm disconnect':'Disconnect'}</button>
       </div>`}
     <//>

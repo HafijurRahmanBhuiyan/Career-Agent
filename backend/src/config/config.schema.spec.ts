@@ -85,6 +85,7 @@ describe('loadConfig', () => {
       gmailBodyChars: 3000,
       gmailSyncsPerMinute: 3,
       gmailRefreshSkewSeconds: 60,
+      gmailIncludeJobAlerts: false,
       taskQueuePrefix: 'career-agent',
     });
   });

@@ -86,6 +86,12 @@ describe('Gmail sync worker (e2e)', () => {
         body: 'PERSONAL_NEWSLETTER_BODY_MARKER',
         listId: 'newsletter',
       }),
+      mailboxMessage({
+        id: 'linkedin-alert',
+        subject: 'New jobs for you CASE:JOBALERT',
+        from: 'LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>',
+        body: 'LINKEDIN_ALERT_BODY_MARKER',
+      }),
     ];
     for (const item of fixtureMessages) fx.mailbox.set(item.id, item);
     fx.aiReplies.set('CASE:INTERVIEW', careerReply('INTERVIEW'));
@@ -111,7 +117,16 @@ describe('Gmail sync worker (e2e)', () => {
     expect(aiLog).not.toContain('PERSONAL_BANK_BODY_MARKER');
     expect(aiLog).not.toContain('PERSONAL_NEWSLETTER_BODY_MARKER');
     expect(aiLog).not.toContain('PROMOTIONAL_BODY_MARKER');
+    expect(aiLog).not.toContain('LINKEDIN_ALERT_BODY_MARKER');
     expect(rows.some((row) => row.gmailMessageId === 'promotion-email')).toBe(false);
+    expect(rows.some((row) => row.gmailMessageId === 'linkedin-alert')).toBe(false);
+    expect(
+      fx.gmailRequests.some(
+        (request) =>
+          request.path.endsWith('/messages/linkedin-alert') &&
+          request.query?.includes('format=full'),
+      ),
+    ).toBe(false);
     expect(
       await fx.prisma.emailMessage.count({
         where: { gmailMessageId: { in: ['personal-bank', 'personal-newsletter'] } },
@@ -397,6 +412,53 @@ describe('Gmail sync worker (e2e)', () => {
     const second = await enqueueAndWait(session);
     expect(second.status).toBe('SUCCEEDED');
     expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(3);
+  });
+
+  it('succeeds with classified emails, leaves failed ids unseen, and retries them next sync', async () => {
+    const { session, connection } = await connected();
+    fx.mailbox.set(
+      'partial-good',
+      mailboxMessage({ id: 'partial-good', subject: 'Interview CASE:GOOD', body: 'Interview.' }),
+    );
+    fx.mailbox.set(
+      'partial-failed',
+      mailboxMessage({ id: 'partial-failed', subject: 'Offer CASE:FAIL', body: 'Offer.' }),
+    );
+    fx.failAi('CASE:FAIL', { status: 503 });
+    const first = await enqueueAndWait(session);
+    expect(first.status).toBe('SUCCEEDED');
+    expect(first.errorCode).toBeNull();
+    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(1);
+    expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-good')).toBe(1);
+    expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-failed')).toBe(
+      0,
+    );
+
+    fx.historyIds.push('partial-failed');
+    const second = await enqueueAndWait(session);
+    expect(second.status).toBe('SUCCEEDED');
+    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(2);
+    expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-failed')).toBe(
+      1,
+    );
+  });
+
+  it('fails all-unclassified AI syncs with AI_UNAVAILABLE and one BullMQ attempt', async () => {
+    const { session } = await connected();
+    fx.mailbox.set(
+      'all-ai-failed',
+      mailboxMessage({
+        id: 'all-ai-failed',
+        subject: 'Interview CASE:ALLFAIL',
+        body: 'Interview.',
+      }),
+    );
+    fx.failAi('CASE:ALLFAIL', { status: 503 });
+    const task = await enqueueAndWait(session);
+    expect(task.status).toBe('FAILED');
+    expect(task.errorCode).toBe('AI_UNAVAILABLE');
+    expect(task.attempts).toBe(1);
+    expect(fx.aiRequests).toHaveLength(1);
   });
 
   it('retries invalid_grant as reauthentication required and does not retry Gmail work', async () => {

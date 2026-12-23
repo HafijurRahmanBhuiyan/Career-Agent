@@ -232,6 +232,10 @@ export class AppConfigService {
   get gmailRefreshSkewSeconds(): number {
     return this.values.gmailRefreshSkewSeconds;
   }
+
+  get gmailIncludeJobAlerts(): boolean {
+    return this.values.gmailIncludeJobAlerts;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

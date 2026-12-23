@@ -21,6 +21,9 @@ describe('inbox api helpers', () => {
   it('maps task text', () => {
     expect(taskText({status:'RUNNING',progress:40})).toMatch(/40%/);
     expect(taskText({status:'FAILED',errorCode:'AI_NOT_CONFIGURED'})).toMatch(/AI provider/);
+    expect(taskText({status:'FAILED',errorCode:'AI_UNAVAILABLE'})).toMatch(/AI providers could not classify/);
+    expect(taskText({status:'FAILED',errorCode:'UPSTREAM_UNAVAILABLE'})).toMatch(/Gmail or Google/);
+    expect(taskText({status:'SUCCEEDED',result:{added:2,failed:3,skipped:1}})).toBe('Added 2 emails, 3 could not be classified. Run Sync again.');
   });
   it('lists only enabled providers with keys for the consent text', async () => {
     const spy = vi.spyOn(aiApi, 'list').mockResolvedValue({

@@ -112,6 +112,45 @@ export const CAREER_SENDER_DOMAINS = [
   'greenhouse-mail.io',
 ];
 
+/** Default exclusions for recommendation digests; personal application events still pass. */
+export const GMAIL_JOB_ALERT_SENDERS = [
+  'jobalerts-noreply@linkedin.com',
+  'jobs-listings@linkedin.com',
+] as const;
+export const GMAIL_JOB_ALERT_TERMS = [
+  'job alert',
+  'jobs similar to',
+  'new jobs for you',
+  'recommended jobs',
+  'top job picks',
+  'is hiring a',
+] as const;
+export const GMAIL_PERSONAL_EVENT_TERMS = [
+  'application received',
+  'application status',
+  'interview',
+  'assessment',
+  'offer',
+  'your application',
+  'unfortunately',
+  'next steps',
+  'invite you',
+] as const;
+
+export function isGmailJobAlert(input: {
+  fromAddress: string;
+  subject: string;
+  snippet?: string;
+}): boolean {
+  const sender = input.fromAddress.toLowerCase();
+  const text = `${input.subject}\n${input.snippet ?? ''}`.toLowerCase();
+  const senderMatch = GMAIL_JOB_ALERT_SENDERS.some((address) => sender === address);
+  const numberedJobs = /\b\d+\s+new jobs\b/i.test(text);
+  const subjectMatch = GMAIL_JOB_ALERT_TERMS.some((term) => text.includes(term)) || numberedJobs;
+  const personalEvent = GMAIL_PERSONAL_EVENT_TERMS.some((term) => text.includes(term));
+  return (senderMatch || subjectMatch) && !personalEvent;
+}
+
 export function buildGmailCandidateQuery(days: number): string {
   const d = Math.max(1, Math.min(90, Math.floor(days)));
   const subject = CAREER_QUERY_TERMS.map((t) => (t.includes(' ') ? `"${t}"` : t)).join(' OR ');
@@ -145,12 +184,16 @@ export function parseFrom(value: string): { name: string | null; address: string
   return { name: null, address: trimmed.toLowerCase() };
 }
 
-export function deterministicScore(input: {
-  fromAddress: string;
-  subject: string;
-  snippet: string;
-  listId?: string;
-}): number {
+export function deterministicScore(
+  input: {
+    fromAddress: string;
+    subject: string;
+    snippet: string;
+    listId?: string;
+  },
+  includeJobAlerts = false,
+): number {
+  if (!includeJobAlerts && isGmailJobAlert(input)) return 0;
   let score = 0;
   const hay = `${input.subject}\n${input.snippet}`.toLowerCase();
   for (const term of CAREER_QUERY_TERMS)

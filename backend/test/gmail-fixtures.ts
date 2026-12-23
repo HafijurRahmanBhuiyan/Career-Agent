@@ -51,6 +51,7 @@ export interface TestSession {
 export interface FakeRequest {
   method: string;
   path: string;
+  query?: string;
   authorization: string | null;
   body: string;
 }
@@ -75,6 +76,7 @@ export class GmailFixtures {
   readonly googleRequests: FakeRequest[] = [];
   readonly gmailRequests: FakeRequest[] = [];
   readonly aiRequests: string[] = [];
+  readonly aiFailures = new Map<string, Array<{ status: number; body?: unknown }>>();
   readonly aiReplies = new Map<string, unknown>();
   readonly createdStates = new Set<string>();
   readonly userIds = new Set<string>();
@@ -158,6 +160,7 @@ export class GmailFixtures {
     this.googleRequests.length = 0;
     this.gmailRequests.length = 0;
     this.aiRequests.length = 0;
+    this.aiFailures.clear();
     this.aiReplies.clear();
     this.logs.length = 0;
     this.tokenMode.status = 200;
@@ -263,6 +266,10 @@ export class GmailFixtures {
     this.gmailFailures.set(path, failures);
   }
 
+  failAi(marker: string, ...failures: Array<{ status: number; body?: unknown }>): void {
+    this.aiFailures.set(marker, failures);
+  }
+
   private async handleGoogle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readBody(req);
     this.googleRequests.push({
@@ -307,9 +314,11 @@ export class GmailFixtures {
   private async handleGmail(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readBody(req);
     const path = new URL(req.url ?? '/', 'http://gmail.test').pathname;
+    const query = new URL(req.url ?? '/', 'http://gmail.test').search;
     this.gmailRequests.push({
       method: req.method ?? '',
       path,
+      query,
       authorization: header(req, 'authorization'),
       body,
     });
@@ -393,6 +402,12 @@ export class GmailFixtures {
     const body = await readBody(req);
     this.aiRequests.push(body);
     const marker = body.match(/CASE:[A-Za-z0-9_-]+/)?.[0] ?? 'default';
+    const failures = this.aiFailures.get(marker);
+    const failure = failures?.shift();
+    if (failure) {
+      json(res, failure.status, failure.body ?? { error: { message: 'fixture upstream failure' } });
+      return;
+    }
     const configured = this.aiReplies.get(marker) ?? {
       isCareerRelated: true,
       category: 'INTERVIEW',

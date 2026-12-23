@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Query,
+  Post,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -26,6 +27,15 @@ export class GmailInboxController {
   @Header('Cache-Control', 'no-store')
   summary(@CurrentUser() user: AuthUser) {
     return this.inbox.summary(user.id);
+  }
+
+  @Post('cleanup-alerts')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiHeader({ name: 'Origin', required: true })
+  @ApiHeader({ name: 'X-CSRF-Token', required: true })
+  cleanupAlerts(@CurrentUser() user: AuthUser) {
+    return this.inbox.cleanupAlerts(user.id);
   }
 
   @Get('emails')

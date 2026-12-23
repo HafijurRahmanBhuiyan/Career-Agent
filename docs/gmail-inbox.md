@@ -24,6 +24,7 @@ Verified against official Google docs on **2026-12-20**.
 - If no refresh token returned: revoke best-effort, store nothing, flash `no_refresh_token`.
 - Raw email bodies/snippets/attachments are never stored. Only validated classification fields are stored.
 - Non-career message IDs are remembered in Redis set `gmail:seen:<connectionId>` (30-day TTL) to avoid repeated AI cost.
+- `GMAIL_INCLUDE_JOB_ALERTS` defaults to `false`. Sender and subject rules for recommendation digests, job alerts and newsletters run before full-message fetch and AI classification. A strong personal event in the subject or snippet (such as an application update, interview, assessment, offer, or next steps) overrides the exclusion. Set the flag to `true` to include recommendation alerts for users who want them.
 - AI classification uses `AiService.generate` feature `email-classify`, temperature 0, maxTokens 700, low reasoning effort.
 - Sync runs as BullMQ `gmail-sync` job in the existing worker process; API enqueues task id only.
 
@@ -34,6 +35,8 @@ Stored: Gmail message id/thread id, sender name/address, subject, received date,
 Sent to AI: sender display name/address, subject, received date, capped plain-text body (max `GMAIL_BODY_CHARS`), today's date. Never sent: other headers, Gmail IDs, attachment names/data, OAuth tokens.
 
 ## Candidate query
+
+Deterministic scoring excludes recommendation alerts such as “new jobs for you”, “recommended jobs” and LinkedIn `jobalerts-noreply` mail before fetching message bodies. Personal application events from the same sender remain candidates. Job recommendations, alerts, digests, marketing and newsletters are not career-related events.
 
 Default query constant (documented in code): `newer_than:${days}d -category:social -in:spam -in:trash (subject:(interview OR application OR applied OR offer OR assessment OR "coding challenge" OR "next steps" OR candidate OR recruiter OR hiring OR position OR role OR vacancy OR shortlisted OR regret OR unfortunately OR "thank you for applying") OR from:(greenhouse.io OR lever.co OR workablemail.com OR workable.com OR smartrecruiters.com OR icims.com OR myworkday.com OR ashbyhq.com OR linkedin.com OR indeed.com OR glassdoor.com))`
 

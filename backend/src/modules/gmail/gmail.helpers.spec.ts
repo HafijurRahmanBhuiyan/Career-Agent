@@ -7,6 +7,8 @@ import {
   parseGmailCallbackQuery,
   validateEmailClassification,
   gmailHasReadonlyScope,
+  isGmailJobAlert,
+  GMAIL_JOB_ALERT_TERMS,
   decodeBase64Url,
   headerValue,
   stripHtml,
@@ -63,6 +65,37 @@ describe('gmail helpers', () => {
       2,
     );
     expect(capped.map((x) => x.id)).toEqual(['b', 'c']);
+  });
+
+  it('drops recommendation alerts while retaining personal events and recruiter invites', () => {
+    expect(
+      isGmailJobAlert({
+        fromAddress: 'jobalerts-noreply@linkedin.com',
+        subject: 'New jobs for you',
+        snippet: 'A new role matches your profile',
+      }),
+    ).toBe(true);
+    expect(
+      deterministicScore({
+        fromAddress: 'jobalerts-noreply@linkedin.com',
+        subject: 'New jobs for you',
+        snippet: '',
+      }),
+    ).toBe(0);
+    expect(
+      isGmailJobAlert({
+        fromAddress: 'jobs-noreply@linkedin.com',
+        subject: 'Your application to Acme at Example',
+      }),
+    ).toBe(false);
+    expect(
+      deterministicScore({
+        fromAddress: 'recruiting@greenhouse.io',
+        subject: 'Interview invitation',
+        snippet: '',
+      }),
+    ).toBeGreaterThan(0);
+    expect(GMAIL_JOB_ALERT_TERMS).toContain('recommended jobs');
   });
 
   it('extracts plain text and strips html/quoted replies', () => {
