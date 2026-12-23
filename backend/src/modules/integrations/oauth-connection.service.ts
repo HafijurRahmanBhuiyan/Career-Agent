@@ -15,8 +15,22 @@ export interface GithubTokens {
   expiresIn: number | null;
 }
 
+export interface GoogleAccount {
+  sub: string;
+  email: string;
+}
+export interface GoogleTokens {
+  accessToken: string;
+  refreshToken: string | null;
+  expiresIn: number | null;
+  scope: string | null;
+}
+
 const githubWhere = (userId: string) => ({
   userId_provider: { userId, provider: 'GITHUB' as const },
+});
+const gmailWhere = (userId: string) => ({
+  userId_provider: { userId, provider: 'GMAIL' as const },
 });
 const tokenContext = (userId: string, connectionId: string) =>
   `oauth-token:${userId}:${connectionId}`;
@@ -232,5 +246,118 @@ export class OAuthConnectionService {
 
   isUniqueAccountConflict(error: unknown): boolean {
     return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+  }
+
+  findGmail(userId: string) {
+    return this.prisma.oAuthConnection.findUnique({
+      where: gmailWhere(userId),
+      select: {
+        id: true,
+        userId: true,
+        providerAccountId: true,
+        providerLogin: true,
+        scopes: true,
+        accessTokenEnc: true,
+        refreshTokenEnc: true,
+        accessExpiresAt: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+  findGmailAccount(sub: string) {
+    return this.prisma.oAuthConnection.findUnique({
+      where: { provider_providerAccountId: { provider: 'GMAIL', providerAccountId: sub } },
+      select: { userId: true },
+    });
+  }
+  async saveGmail(
+    userId: string,
+    account: GoogleAccount,
+    scopes: string[],
+    tokens: GoogleTokens,
+    aiConsentAt: Date,
+  ): Promise<void> {
+    const existing = await this.prisma.oAuthConnection.findUnique({
+      where: gmailWhere(userId),
+      select: { id: true },
+    });
+    const connectionId = existing?.id ?? uuidv7();
+    const context = tokenContext(userId, connectionId);
+    const accessTokenEnc = this.encryption.encrypt(tokens.accessToken, context);
+    const refreshTokenEnc = tokens.refreshToken
+      ? this.encryption.encrypt(tokens.refreshToken, context)
+      : null;
+    const accessExpiresAt = tokens.expiresIn
+      ? new Date(Date.now() + tokens.expiresIn * 1000)
+      : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.oAuthConnection.upsert({
+        where: gmailWhere(userId),
+        create: {
+          id: connectionId,
+          userId,
+          provider: 'GMAIL',
+          providerAccountId: account.sub,
+          providerLogin: account.email,
+          avatarUrl: null,
+          scopes,
+          accessTokenEnc,
+          refreshTokenEnc,
+          accessExpiresAt,
+          status: 'ACTIVE',
+          lastUsedAt: new Date(),
+        },
+        update: {
+          providerAccountId: account.sub,
+          providerLogin: account.email,
+          avatarUrl: null,
+          scopes,
+          accessTokenEnc,
+          refreshTokenEnc,
+          accessExpiresAt,
+          status: 'ACTIVE',
+          lastUsedAt: new Date(),
+        },
+      });
+      await tx.emailSyncState.upsert({
+        where: { connectionId },
+        create: { connectionId, userId, aiConsentAt },
+        update: { userId, aiConsentAt, lastErrorCode: null },
+      });
+    });
+  }
+  async markGmailNeedsReauth(userId: string): Promise<void> {
+    await this.prisma.oAuthConnection.updateMany({
+      where: { userId, provider: 'GMAIL', status: 'ACTIVE' },
+      data: { status: 'NEEDS_REAUTH' },
+    });
+  }
+  async updateGmailTokens(
+    userId: string,
+    connectionId: string,
+    tokens: { accessToken: string; refreshToken?: string | null; expiresIn?: number | null },
+  ): Promise<void> {
+    const context = tokenContext(userId, connectionId);
+    const data: Prisma.OAuthConnectionUpdateInput = {
+      accessTokenEnc: this.encryption.encrypt(tokens.accessToken, context),
+      accessExpiresAt: tokens.expiresIn ? new Date(Date.now() + tokens.expiresIn * 1000) : null,
+      status: 'ACTIVE',
+      lastUsedAt: new Date(),
+    };
+    if (tokens.refreshToken)
+      data.refreshTokenEnc = this.encryption.encrypt(tokens.refreshToken, context);
+    await this.prisma.oAuthConnection.update({ where: { id: connectionId }, data });
+  }
+  async deleteGmail(userId: string): Promise<boolean> {
+    const deleted = await this.prisma.oAuthConnection.deleteMany({
+      where: { userId, provider: 'GMAIL' },
+    });
+    return deleted.count > 0;
+  }
+
+  decryptToken(connection: { userId: string; id: string }, encrypted: string): string {
+    return this.encryption.decrypt(encrypted, tokenContext(connection.userId, connection.id));
   }
 }

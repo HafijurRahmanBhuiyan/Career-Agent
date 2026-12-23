@@ -1,6 +1,6 @@
 # Database and local infrastructure
 
-The database schema includes authentication, the career profile, snapshot-based CV storage, AI provider configuration and usage, user-owned saved jobs, GitHub OAuth connections and public repository snapshots, durable task and repository-analysis records, and LinkedIn post drafts and publishing history alongside the PostgreSQL and Redis foundation.
+The database schema includes authentication, the career profile, snapshot-based CV storage, AI provider configuration and usage, user-owned saved jobs, GitHub OAuth connections and public repository snapshots, LinkedIn post drafts and publishing history, and Gmail inbox synchronization alongside the PostgreSQL and Redis foundation.
 
 ## Versions
 
@@ -67,6 +67,7 @@ The schema is `backend/prisma/schema.prisma`. It defines the following models:
 - Phase 6c adds `AiUserSettings` (`ai_user_settings`) in `20261215000000_add_ai_user_settings`. One row per user stores an optional custom rolling daily token budget; deleting the user cascades the settings row. The migration adds `ai_user_settings_daily_limit_range` for null or 1,000–100,000,000 tokens. Provider-reported snapshots remain in Redis and add no table.
 - Phase 10 adds `LinkedInPost` (`linkedin_posts`) in `20261217000000_add_linkedin_posts` (migration 10). It stores normalized text, SHA-256 content and approval hashes, a single-use approval and publishing status, fixed error codes, and post URN/history. User deletion cascades; indexes support newest-first per-user history and per-user status. The SQL adds the content length, positive version, approval consistency, and published-URN checks. LinkedIn tokens remain in encrypted `oauth_connections`; no other table is added.
 - Phase 10b adds `ai_generated BOOLEAN NOT NULL DEFAULT false` and nullable `source_repo_id UUID` to `linkedin_posts` in `20261218000000_add_linkedin_post_ai_fields` (migration 11). The repository foreign key uses `ON DELETE SET NULL`; `(user_id, source_repo_id)` is indexed. No other table is added.
+- Gmail inbox synchronization (Phase 11): migration `20261220000000_add_gmail_inbox` adds `email_sync_states` table (connection_id, user_id, history_id, initial_sync_at, last_synced_at, last_error_code, ai_consent_at), `email_messages` table (id, user_id, connection_id, gmail_message_id, thread_id, from_name, from_address, subject, received_at, category, company, summary, important_dates (JSONB), action_required, action_text, handled, provider_kind, model, classified_at), and enums `EmailCategory` (INTERVIEW, ASSESSMENT, OFFER, APPLICATION_UPDATE, REJECTION, OTHER_CAREER) and task type `GMAIL_SYNC`. All Gmail API access is strictly read-only (`gmail.readonly` scope). AI classification uses `AiService.generate` feature `email-classify`. Sync worker runs as BullMQ `gmail-sync` queue. Storage never includes email body, snippet, or attachments.
 
 Prisma 7.10.1 does not represent standalone `CHECK` constraints in `schema.prisma`, so the constraints live in the committed migration SQL and are asserted by integration tests. The profile migration adds:
 

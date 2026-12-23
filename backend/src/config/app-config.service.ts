@@ -198,6 +198,40 @@ export class AppConfigService {
   get linkedinGenerationsPerMinute(): number {
     return this.values.linkedinGenerationsPerMinute;
   }
+
+  get gmailClientId(): string | undefined {
+    return this.values.gmailClientId;
+  }
+  get gmailClientSecret(): string | undefined {
+    return this.values.gmailClientSecret;
+  }
+  get googleOauthBaseUrl(): string {
+    return this.values.googleOauthBaseUrl;
+  }
+  get googleTokenBaseUrl(): string {
+    return this.values.googleTokenBaseUrl;
+  }
+  get gmailApiBaseUrl(): string {
+    return this.values.gmailApiBaseUrl;
+  }
+  get googleUserinfoBaseUrl(): string {
+    return this.values.googleUserinfoBaseUrl;
+  }
+  get gmailInitialDays(): number {
+    return this.values.gmailInitialDays;
+  }
+  get gmailInitialMaxMessages(): number {
+    return this.values.gmailInitialMaxMessages;
+  }
+  get gmailBodyChars(): number {
+    return this.values.gmailBodyChars;
+  }
+  get gmailSyncsPerMinute(): number {
+    return this.values.gmailSyncsPerMinute;
+  }
+  get gmailRefreshSkewSeconds(): number {
+    return this.values.gmailRefreshSkewSeconds;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

@@ -74,6 +74,17 @@ describe('loadConfig', () => {
       analysisMaxActiveTasksPerUser: 5,
       analysisRequestsPerMinute: 5,
       analysisMaxOutputTokens: 6_000,
+      gmailClientId: undefined,
+      gmailClientSecret: undefined,
+      googleOauthBaseUrl: 'https://accounts.google.com',
+      googleTokenBaseUrl: 'https://oauth2.googleapis.com',
+      gmailApiBaseUrl: 'https://gmail.googleapis.com',
+      googleUserinfoBaseUrl: 'https://openidconnect.googleapis.com',
+      gmailInitialDays: 30,
+      gmailInitialMaxMessages: 100,
+      gmailBodyChars: 3000,
+      gmailSyncsPerMinute: 3,
+      gmailRefreshSkewSeconds: 60,
       taskQueuePrefix: 'career-agent',
     });
   });

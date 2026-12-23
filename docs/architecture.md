@@ -60,7 +60,7 @@ An AI layer will route prompts across free or low-cost providers (OpenAI, Gemini
 
 ### OAuth integrations
 
-GitHub uses OAuth state and PKCE, stores tokens encrypted server-side, and exposes only public account metadata and synchronized public repositories. LinkedIn and Gmail remain future work. Publishing or sending anything externally requires explicit user approval.
+GitHub uses OAuth state and PKCE, stores tokens encrypted server-side, and exposes only public account metadata and synchronized public repositories. LinkedIn uses OIDC plus `w_member_social`, encrypted tokens, server-side drafts, repository/notes/polish AI writing, and explicit exact-text approval before publishing. AI output remains a draft; the member feed is never read. CVs are independent snapshots and PDFs are generated in the API process. Gmail uses OAuth 2.0 web server flow with PKCE S256, read-only `gmail.readonly` scope, refresh tokens for offline access, and server-side token encryption. Gmail never writes/labels/archives/modifies messages (strictly read-only). Publishing or sending anything externally requires explicit user approval.
 
 ## Scaling stages
 

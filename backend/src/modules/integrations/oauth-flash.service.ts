@@ -27,9 +27,17 @@ export class OAuthFlashService {
     return this.consume(userId, 'linkedin');
   }
 
+  async setGmail(userId: string, flash: OAuthFlash): Promise<void> {
+    await this.redis.setWithTtl(`oauth:flash:${userId}:gmail`, JSON.stringify(flash), 120);
+  }
+
+  async consumeGmail(userId: string): Promise<OAuthFlash | null> {
+    return this.consume(userId, 'gmail');
+  }
+
   private async consume(
     userId: string,
-    provider: 'github' | 'linkedin',
+    provider: 'github' | 'linkedin' | 'gmail',
   ): Promise<OAuthFlash | null> {
     const raw = await this.redis.getAndDelete(`oauth:flash:${userId}:${provider}`);
     if (!raw) return null;

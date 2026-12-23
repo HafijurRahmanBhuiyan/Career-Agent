@@ -15,6 +15,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { RepoAnalysisModule } from './modules/repo-analysis/repo-analysis.module';
 import { TaskQueueModule } from './modules/repo-analysis/task-queue.module';
 import { LinkedInModule } from './modules/linkedin/linkedin.module';
+import { GmailModule } from './modules/gmail/gmail.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { LinkedInModule } from './modules/linkedin/linkedin.module';
     TaskQueueModule,
     RepoAnalysisModule,
     LinkedInModule,
+    GmailModule,
   ],
 })
 export class AppModule {}

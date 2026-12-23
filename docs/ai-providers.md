@@ -92,6 +92,33 @@ Provider defaults are suggestions; users can override the model per provider. Ve
 
 In development only, `UNKNOWN` provider failures include a truncated message and three sanitized stack locations; the API key and long token-like strings are redacted. Production and test logs omit these debug fields.
 
+### Email classification (`email-classify`)
+
+The `email-classify` feature extracts career-related signals from incoming Gmail messages. It is invoked by the `GmailProcessor` at `backend/src/modules/gmail/gmail.processor.ts:88-91` with a system prompt that instructs the model to output exactly one JSON object:
+
+```
+{"isCareerRelated":boolean,"category":"INTERVIEW|ASSESSMENT|OFFER|APPLICATION_UPDATE|REJECTION|OTHER_CAREER","company":string|null,"summary":string,"actionRequired":boolean,"actionText":string|null,"importantDates":[{"label":string,"dateText":string,"iso":string|null}]}
+```
+
+**Prompt format**: system instruction + user prompt with `Today: <ISO date>\n<email body truncated to GMAIL_BODY_CHARS chars>`. The email body sent to the AI includes sender display name/address, subject, received date, and capped plain-text body (max `GMAIL_BODY_CHARS` characters). Never sent: other headers, Gmail IDs, attachment names/data, OAuth tokens.
+
+**Validation**: `validateEmailClassification` (`gmail.helpers.ts:414`) runs the AI response through these checks:
+- `isCareerRelated` must be `true`; otherwise the message is marked as seen and skipped
+- `category` must be a valued enum member; fallback summary is used
+- `company` is kept only if it appears verbatim (case-insensitive) in the source
+- `summary` sentences containing digits, URLs, or emails not present in the source are dropped; control chars/HTML/markdown links are stripped
+- `importantDates` are kept only when `dateText` appears verbatim in source (normalized whitespace/case) and has a label; `iso` is kept only when parseable, within -1y..+2y of today, and day+month evidence appears in `dateText`
+- Empty `summary` after cleaning => fixed neutral category fallback
+- JSON retry: one re-attempt on invalid JSON; if still invalid, the message is marked as seen and skipped
+
+**Token budget**: each classification call consumes from the user's effective 24-hour rolling token budget (configurable 1–100_000 tokens, default 1000). The per-minute Redis counter also limits requests. Failed or retried calls that exceed the budget return `AI_LIMIT_REACHED`; transient errors retry with exponential backoff up to 2 attempts.
+
+**Storage**: Only validated fields are persisted to `email_messages`: category, company, summary, importantDates, actionRequired, actionText, handled=false, providerKind, model, classifiedAt. The email body, snippet, and attachments are **never** stored. See [database](database.md) for the schema.
+
+Every provider attempt writes an `ai_usage_records` row with token counts (estimated from characters divided by four when the provider omits usage), latency, outcome, error code and request id. Prompts and responses are never persisted. Provider errors are reduced to internal codes before they reach logs or API responses.
+
+See [helpers](helpers.md) for the `validateEmailClassification` implementation and [database](database.md) for the schema.
+
 ## Verification
 
 `backend/src/modules/ai/ai.service.spec.ts` covers fallback, usage privacy and limits; the network guard and circuit breaker have focused unit suites. `backend/test/ai.e2e-spec.ts` exercises the real adapter and database when Docker and the test database are available. The Providers API adapter has Vitest coverage for mapping, write-only key handling and error notices.

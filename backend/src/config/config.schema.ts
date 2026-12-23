@@ -163,6 +163,17 @@ const rawEnvSchema = z
       .default('202611'),
     LINKEDIN_PUBLISHES_PER_HOUR: z.coerce.number().int().min(1).max(60).default(5),
     LINKEDIN_GENERATIONS_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(6),
+    GMAIL_CLIENT_ID: z.string().trim().min(1).optional(),
+    GMAIL_CLIENT_SECRET: z.string().trim().min(1).optional(),
+    GOOGLE_OAUTH_BASE_URL: z.string().url().optional(),
+    GOOGLE_TOKEN_BASE_URL: z.string().url().optional(),
+    GMAIL_API_BASE_URL: z.string().url().optional(),
+    GOOGLE_USERINFO_BASE_URL: z.string().url().optional(),
+    GMAIL_INITIAL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+    GMAIL_INITIAL_MAX_MESSAGES: z.coerce.number().int().min(10).max(500).default(100),
+    GMAIL_BODY_CHARS: z.coerce.number().int().min(500).max(8000).default(3000),
+    GMAIL_SYNCS_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(3),
+    GMAIL_REFRESH_SKEW_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
     OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
@@ -195,6 +206,14 @@ const rawEnvSchema = z
         code: 'custom',
         path: ['LINKEDIN_CLIENT_ID'],
         message: 'both LinkedIn OAuth credentials must be set together',
+      });
+    }
+
+    if ((env.GMAIL_CLIENT_ID === undefined) !== (env.GMAIL_CLIENT_SECRET === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GMAIL_CLIENT_ID'],
+        message: 'both Gmail OAuth credentials must be set together',
       });
     }
     if (env.NODE_ENV === 'production') {
@@ -259,6 +278,21 @@ const rawEnvSchema = z
       });
     }
 
+    if (env.NODE_ENV === 'production') {
+      for (const [key, value] of [
+        ['GOOGLE_OAUTH_BASE_URL', env.GOOGLE_OAUTH_BASE_URL],
+        ['GOOGLE_TOKEN_BASE_URL', env.GOOGLE_TOKEN_BASE_URL],
+        ['GMAIL_API_BASE_URL', env.GMAIL_API_BASE_URL],
+        ['GOOGLE_USERINFO_BASE_URL', env.GOOGLE_USERINFO_BASE_URL],
+      ] as const) {
+        if (value === undefined) continue;
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'must not be overridden in production',
+        });
+      }
+    }
     if (env.NODE_ENV === 'production' && env.AI_ALLOW_PRIVATE_BASE_URLS) {
       ctx.addIssue({
         code: 'custom',
@@ -373,6 +407,17 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   linkedinApiVersion: env.LINKEDIN_API_VERSION,
   linkedinPublishesPerHour: env.LINKEDIN_PUBLISHES_PER_HOUR,
   linkedinGenerationsPerMinute: env.LINKEDIN_GENERATIONS_PER_MINUTE,
+  gmailClientId: env.GMAIL_CLIENT_ID,
+  gmailClientSecret: env.GMAIL_CLIENT_SECRET,
+  googleOauthBaseUrl: env.GOOGLE_OAUTH_BASE_URL ?? 'https://accounts.google.com',
+  googleTokenBaseUrl: env.GOOGLE_TOKEN_BASE_URL ?? 'https://oauth2.googleapis.com',
+  gmailApiBaseUrl: env.GMAIL_API_BASE_URL ?? 'https://gmail.googleapis.com',
+  googleUserinfoBaseUrl: env.GOOGLE_USERINFO_BASE_URL ?? 'https://openidconnect.googleapis.com',
+  gmailInitialDays: env.GMAIL_INITIAL_DAYS,
+  gmailInitialMaxMessages: env.GMAIL_INITIAL_MAX_MESSAGES,
+  gmailBodyChars: env.GMAIL_BODY_CHARS,
+  gmailSyncsPerMinute: env.GMAIL_SYNCS_PER_MINUTE,
+  gmailRefreshSkewSeconds: env.GMAIL_REFRESH_SKEW_SECONDS,
   oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
   githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
   workerConcurrency: env.WORKER_CONCURRENCY,

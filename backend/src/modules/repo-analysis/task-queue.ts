@@ -19,6 +19,14 @@ export function repoAnalysisJobData(taskRunId: string): RepoAnalysisJobData {
   return { taskRunId };
 }
 
+export interface GenericTaskJobData {
+  taskRunId: string;
+}
+export const GMAIL_SYNC_QUEUE = 'gmail-sync';
+export function gmailSyncJobData(taskRunId: string): GenericTaskJobData {
+  return { taskRunId };
+}
+
 export async function queueHealth(queue: Pick<Queue, 'getJobCounts'>): Promise<boolean> {
   try {
     await queue.getJobCounts('waiting', 'active', 'delayed');
@@ -55,15 +63,37 @@ export class TaskQueueService implements OnModuleDestroy {
     });
   }
 
+  async enqueueTo(
+    queueName: string,
+    taskRunId: string,
+    data: GenericTaskJobData,
+    options?: JobsOptions,
+  ): Promise<void> {
+    const queue = new Queue<GenericTaskJobData>(queueName, {
+      connection: this.producerConnection,
+      prefix: this.config.taskQueuePrefix,
+      defaultJobOptions: options ?? REPO_ANALYSIS_JOB_OPTIONS,
+    });
+    try {
+      await queue.add('run', data, { jobId: taskRunId, ...(options ?? {}) });
+    } finally {
+      await queue.close().catch(() => undefined);
+    }
+  }
+
   createWorker(
     processor: (job: Job<RepoAnalysisJobData>) => Promise<void>,
   ): Worker<RepoAnalysisJobData> {
+    return this.createNamedWorker<RepoAnalysisJobData>(REPO_ANALYSIS_QUEUE, processor);
+  }
+
+  createNamedWorker<T>(queueName: string, processor: (job: Job<T>) => Promise<void>): Worker<T> {
     const connection = new Redis(this.config.redisUrl, {
       maxRetriesPerRequest: null,
       connectTimeout: 2_000,
     });
     connection.on('error', () => undefined);
-    const worker = new Worker<RepoAnalysisJobData>(REPO_ANALYSIS_QUEUE, processor, {
+    const worker = new Worker<T, void, string>(queueName, async (job: Job<T>) => processor(job), {
       connection,
       prefix: this.config.taskQueuePrefix,
       concurrency: this.config.workerConcurrency,
@@ -88,7 +118,11 @@ export class TaskQueueService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     await Promise.all([...this.workerConnections.keys()].map((worker) => this.closeWorker(worker)));
     await this.queue.close().catch(() => undefined);
-    if (this.producerConnection.status !== 'end' && this.producerConnection.status !== 'wait')
-      await this.producerConnection.quit().catch(() => undefined);
+    const connection = this.producerConnection;
+    if (connection.status !== 'end' && connection.status !== 'wait')
+      await connection.quit().catch(() => undefined);
+    // quit() can leave a reconnect/FS request pending when Redis is unreachable;
+    // disconnect() clears it so short-lived Nest contexts (tests) exit cleanly.
+    connection.disconnect();
   }
 }

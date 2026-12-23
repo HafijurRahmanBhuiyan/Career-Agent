@@ -2,11 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { RedisService } from '../../redis/redis.service';
 
-export type OAuthStateProvider = 'GITHUB' | 'LINKEDIN';
+export type OAuthStateProvider = 'GITHUB' | 'LINKEDIN' | 'GMAIL';
 export interface OAuthStateRecord {
   userId: string;
   provider: OAuthStateProvider;
   codeVerifier?: string;
+  acknowledgeAiProcessing?: boolean;
 }
 export interface CreatedOAuthState {
   state: string;
@@ -23,6 +24,7 @@ export class OAuthStateService {
     provider: OAuthStateProvider,
     ttlSeconds: number,
     usePkce = true,
+    extra: Partial<Pick<OAuthStateRecord, 'acknowledgeAiProcessing'>> = {},
   ): Promise<CreatedOAuthState> {
     const state = randomBytes(32).toString('base64url');
     const codeVerifier = usePkce ? randomBytes(32).toString('base64url') : undefined;
@@ -36,6 +38,7 @@ export class OAuthStateService {
         userId,
         provider,
         ...(codeVerifier ? { codeVerifier } : {}),
+        ...(extra.acknowledgeAiProcessing ? { acknowledgeAiProcessing: true } : {}),
       } satisfies OAuthStateRecord),
       ttlSeconds,
     );
@@ -52,8 +55,10 @@ export class OAuthStateService {
       const record = parsed as Partial<OAuthStateRecord>;
       if (
         typeof record.userId !== 'string' ||
-        !['GITHUB', 'LINKEDIN'].includes(String(record.provider)) ||
-        (record.codeVerifier !== undefined && typeof record.codeVerifier !== 'string')
+        !['GITHUB', 'LINKEDIN', 'GMAIL'].includes(String(record.provider)) ||
+        (record.codeVerifier !== undefined && typeof record.codeVerifier !== 'string') ||
+        (record.acknowledgeAiProcessing !== undefined &&
+          typeof record.acknowledgeAiProcessing !== 'boolean')
       )
         return null;
       return record as OAuthStateRecord;

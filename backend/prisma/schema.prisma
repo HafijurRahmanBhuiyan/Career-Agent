@@ -41,6 +41,15 @@ enum OAuthConnectionStatus {
   NEEDS_REAUTH
 }
 
+enum EmailCategory {
+  INTERVIEW
+  ASSESSMENT
+  OFFER
+  APPLICATION_UPDATE
+  REJECTION
+  OTHER_CAREER
+}
+
 enum ProfileBackground {
   STUDENT
   PROFESSIONAL
@@ -112,6 +121,7 @@ enum JobTrackingStatus {
 
 enum TaskType {
   REPO_ANALYSIS
+  GMAIL_SYNC
 }
 
 enum TaskStatus {
@@ -161,6 +171,8 @@ model User {
   repoAnalyses      RepoAnalysis[]
   linkedinPosts     LinkedInPost[]
 
+  emailSyncStates EmailSyncState[]
+  emailMessages   EmailMessage[]
   @@map("users")
 }
 
@@ -413,6 +425,8 @@ model OAuthConnection {
   createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
   githubRepos       GithubRepo[]
+  emailSyncState    EmailSyncState?
+  emailMessages     EmailMessage[]
 
   @@unique([userId, provider])
   @@unique([provider, providerAccountId])
@@ -444,6 +458,55 @@ model LinkedInPost {
   @@map("linkedin_posts")
 }
 
+
+model EmailSyncState {
+  connectionId  String          @id @map("connection_id") @db.Uuid
+  connection    OAuthConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  userId        String          @map("user_id") @db.Uuid
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  historyId     String?         @map("history_id") @db.VarChar(32)
+  initialSyncAt DateTime?       @map("initial_sync_at") @db.Timestamptz(3)
+  lastSyncedAt  DateTime?       @map("last_synced_at") @db.Timestamptz(3)
+  lastErrorCode String?         @map("last_error_code") @db.VarChar(40)
+  aiConsentAt   DateTime        @map("ai_consent_at") @db.Timestamptz(3)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("email_sync_states")
+}
+
+model EmailMessage {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  userId         String         @map("user_id") @db.Uuid
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connectionId   String         @map("connection_id") @db.Uuid
+  connection     OAuthConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  gmailMessageId String         @map("gmail_message_id") @db.VarChar(64)
+  threadId       String         @map("thread_id") @db.VarChar(64)
+  fromName       String?        @map("from_name") @db.VarChar(200)
+  fromAddress    String         @map("from_address") @db.VarChar(320)
+  subject        String         @db.VarChar(500)
+  receivedAt     DateTime       @map("received_at") @db.Timestamptz(3)
+  category       EmailCategory
+  company        String?        @db.VarChar(200)
+  summary        String         @db.VarChar(600)
+  importantDates Json           @map("important_dates")
+  actionRequired Boolean        @map("action_required")
+  actionText     String?        @map("action_text") @db.VarChar(300)
+  handled        Boolean        @default(false)
+  providerKind   AiProviderKind @map("provider_kind")
+  model          String         @db.VarChar(120)
+  classifiedAt   DateTime       @map("classified_at") @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([connectionId, gmailMessageId])
+  @@index([userId, receivedAt(sort: Desc)])
+  @@index([userId, category, receivedAt(sort: Desc)])
+  @@index([userId, actionRequired, handled, receivedAt(sort: Desc)])
+  @@map("email_messages")
+}
 model GithubRepo {
   id           String          @id @default(uuid(7)) @db.Uuid
   userId       String          @map("user_id") @db.Uuid
