@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { aiApi } from './ai.js';
-import { buildInboxQuery, flashText, getEnabledProviderNames, gmailWebUrl, isAllowedGoogleAuthorizeUrl, normalizeEmailList, normalizeGmailStatus, normalizeSummary, taskText } from './inbox.js';
+import { buildInboxQuery, flashText, formatInboxDate, getEnabledProviderNames, gmailWebUrl, isAllowedGoogleAuthorizeUrl, normalizeEmailList, normalizeGmailStatus, normalizeSummary, taskText } from './inbox.js';
 
 describe('inbox api helpers', () => {
   it('normalizes gmail status and flash', () => {
@@ -24,6 +24,16 @@ describe('inbox api helpers', () => {
     expect(taskText({status:'FAILED',errorCode:'AI_UNAVAILABLE'})).toMatch(/AI providers could not classify/);
     expect(taskText({status:'FAILED',errorCode:'UPSTREAM_UNAVAILABLE'})).toMatch(/Gmail or Google/);
     expect(taskText({status:'SUCCEEDED',result:{added:2,failed:3,skipped:1}})).toBe('Added 2 emails, 3 could not be classified. Run Sync again.');
+    expect(taskText({status:'SUCCEEDED',result:{added:2,failed:0,skipped:1}})).toBe('Added 2 emails.');
+    expect(taskText({status:'SUCCEEDED',result:{added:0,failed:0,skipped:3}})).toBe('No new career emails.');
+  });
+  it('formats date-only and UTC-midnight dates without shifting across time zones', () => {
+    for (const timeZone of ['Asia/Dhaka', 'America/Los_Angeles']) {
+      expect(formatInboxDate('2027-01-05', timeZone)).toBe('Jan 5, 2027');
+      expect(formatInboxDate('2027-01-05T00:00:00.000Z', timeZone)).toBe('Jan 5, 2027');
+    }
+    expect(formatInboxDate('2027-01-05T15:00:00.000Z', 'Asia/Dhaka')).toContain('9:00 PM');
+    expect(formatInboxDate('2027-01-05T15:00:00.000Z', 'America/Los_Angeles')).toContain('7:00 AM');
   });
   it('lists only enabled providers with keys for the consent text', async () => {
     const spy = vi.spyOn(aiApi, 'list').mockResolvedValue({

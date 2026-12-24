@@ -63,6 +63,9 @@ export class GmailProcessor {
         progress: 5,
       },
     });
+    const syncCounts = { added: 0, failed: 0, skipped: 0 };
+    let syncStateConnectionId: string | null = null;
+    let completedCandidates = false;
     try {
       const conn = await this.connections.findGmail(task.userId);
       if (!conn || task.refId !== conn.id)
@@ -72,6 +75,7 @@ export class GmailProcessor {
         where: { connectionId: conn.id },
       });
       if (!state) throw new UnrecoverableError('INTEGRATION_NOT_CONNECTED');
+      syncStateConnectionId = state.connectionId;
       const accessToken = await this.tokens.getAccessToken(conn);
       const profile = await this.gmail.getProfile(accessToken);
       const seenKey = gmailSeenKey(conn.id);
@@ -150,6 +154,7 @@ export class GmailProcessor {
       const irrelevantIds = candidates
         .filter((candidate) => candidate.score <= 0)
         .map((candidate) => candidate.id);
+      syncCounts.skipped += irrelevantIds.length;
       if (irrelevantIds.length > 0) {
         await this.redis.client.sadd(seenKey, ...irrelevantIds);
         await this.redis.client.expire(seenKey, 30 * 24 * 3600);
@@ -195,6 +200,7 @@ export class GmailProcessor {
           });
         } catch (e) {
           aiFailures += 1;
+          syncCounts.failed += 1;
           const code = e instanceof ApiErrorException ? e.code : 'AI_UNAVAILABLE';
           if (code === ApiErrorCode.AI_INVALID_RESPONSE) aiFailureCode = code;
           if (code === ApiErrorCode.AI_LIMIT_REACHED) {
@@ -233,10 +239,12 @@ export class GmailProcessor {
         }
         if (!validated) {
           aiFailures += 1;
+          syncCounts.failed += 1;
           aiFailureCode = ApiErrorCode.AI_INVALID_RESPONSE;
           continue;
         }
         if (!validated.isCareerRelated) {
+          syncCounts.skipped += 1;
           await this.redis.client.sadd(seenKey, c.id);
           await this.redis.client.expire(seenKey, 30 * 24 * 3600);
           processed += 1;
@@ -283,7 +291,10 @@ export class GmailProcessor {
         await this.redis.client.sadd(seenKey, c.id);
         await this.redis.client.expire(seenKey, 30 * 24 * 3600);
         processed += 1;
+        syncCounts.added += 1;
       }
+
+      completedCandidates = true;
 
       if (aiAttempted > 0 && aiFailures === aiAttempted && !partial) {
         throw new ApiErrorException(
@@ -298,7 +309,10 @@ export class GmailProcessor {
           historyId: nextHistoryId,
           initialSyncAt: state.initialSyncAt ?? new Date(),
           lastSyncedAt: new Date(),
-          lastErrorCode: partial ? 'AI_LIMIT_REACHED' : null,
+          lastErrorCode: null,
+          lastAdded: syncCounts.added,
+          lastFailed: syncCounts.failed,
+          lastSkipped: syncCounts.skipped,
         },
       });
       await this.prisma.taskRun.update({
@@ -307,7 +321,7 @@ export class GmailProcessor {
           status: 'SUCCEEDED',
           progress: 100,
           finishedAt: new Date(),
-          errorCode: partial ? 'AI_LIMIT_REACHED' : null,
+          errorCode: null,
         },
       });
     } catch (error) {
@@ -326,7 +340,18 @@ export class GmailProcessor {
         })
         .catch(() => undefined);
       await this.prisma.emailSyncState
-        .updateMany({ where: { userId: task.userId }, data: { lastErrorCode: code } })
+        .updateMany({
+          where: syncStateConnectionId
+            ? { connectionId: syncStateConnectionId }
+            : { userId: task.userId },
+          data: {
+            lastAdded: syncCounts.added,
+            lastFailed: syncCounts.failed,
+            lastSkipped: syncCounts.skipped,
+            lastErrorCode: code,
+            ...(completedCandidates ? { lastSyncedAt: new Date() } : {}),
+          },
+        })
         .catch(() => undefined);
       if (!retryable) throw new UnrecoverableError(code);
       throw error;

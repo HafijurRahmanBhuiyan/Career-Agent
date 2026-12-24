@@ -67,7 +67,16 @@ export class GmailService {
       this.connections.findGmail(userId),
       this.flash.consumeGmail(userId).catch(() => null),
       this.prisma.emailSyncState
-        .findFirst({ where: { userId }, select: { lastSyncedAt: true, lastErrorCode: true } })
+        .findFirst({
+          where: { userId },
+          select: {
+            lastSyncedAt: true,
+            lastErrorCode: true,
+            lastAdded: true,
+            lastFailed: true,
+            lastSkipped: true,
+          },
+        })
         .catch(() => null),
     ]);
     return {
@@ -79,6 +88,16 @@ export class GmailService {
         : null,
       lastSyncedAt: state?.lastSyncedAt?.toISOString() ?? null,
       lastErrorCode: state?.lastErrorCode ?? null,
+      lastSync:
+        state &&
+        (state.lastAdded !== null || state.lastFailed !== null || state.lastSkipped !== null)
+          ? {
+              at: state.lastSyncedAt?.toISOString() ?? null,
+              added: state.lastAdded ?? 0,
+              failed: state.lastFailed ?? 0,
+              skipped: state.lastSkipped ?? 0,
+            }
+          : null,
       flash,
     };
   }

@@ -24,6 +24,7 @@ Verified against official Google docs on **2026-12-20**.
 - If no refresh token returned: revoke best-effort, store nothing, flash `no_refresh_token`.
 - Raw email bodies/snippets/attachments are never stored. Only validated classification fields are stored.
 - Non-career message IDs are remembered in Redis set `gmail:seen:<connectionId>` (30-day TTL) to avoid repeated AI cost.
+- Each sync stores only the latest run's counts on `email_sync_states`: added career messages, AI classification failures, and skipped candidates (scorer exclusions or AI replies marked non-career). Failed AI ids remain unseen for a later history sync. `last_synced_at` advances when candidate processing completes, including partial runs; `last_error_code` is reserved for a run that fails as a whole.
 - `GMAIL_INCLUDE_JOB_ALERTS` defaults to `false`. Sender and subject rules for recommendation digests, job alerts and newsletters run before full-message fetch and AI classification. A strong personal event in the subject or snippet (such as an application update, interview, assessment, offer, or next steps) overrides the exclusion. Set the flag to `true` to include recommendation alerts for users who want them.
 - AI classification uses `AiService.generate` feature `email-classify`, temperature 0, maxTokens 700, low reasoning effort.
 - Sync runs as BullMQ `gmail-sync` job in the existing worker process; API enqueues task id only.
@@ -45,6 +46,7 @@ Default query constant (documented in code): `newer_than:${days}d -category:soci
 - Parse JSON (plain/fenced), retry once on invalid JSON.
 - `isCareerRelated=false` => skip/store nothing, mark seen.
 - Category must be enum.
+- A date grounded in email text without a stated time is stored as `YYYY-MM-DD`; date values display in UTC without an invented time. Timed dates retain their timestamp.
 - Company kept only if present in sender/subject/body (case-insensitive).
 - Summary/actionText sentences containing digits/URL/email not present in source are dropped; control chars/HTML/markdown links stripped.
 - importantDates kept only when `dateText` appears verbatim in source (normalized whitespace/case) and has label; `iso` kept only when parseable, within -1y..+2y of today, and day+month evidence appears in dateText.

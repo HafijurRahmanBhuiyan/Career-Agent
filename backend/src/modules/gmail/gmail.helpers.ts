@@ -529,6 +529,9 @@ export function validateEmailClassification(
                 dateLower.includes(m) && (monthName ? m.startsWith(monthName.slice(0, 3)) : false),
             );
           if (d >= min && d <= max && hasDay && hasMonth) iso = d.toISOString();
+          if (iso && !/\d{1,2}:\d{2}|\b(?:am|pm)\b/i.test(dateText)) {
+            iso = d.toISOString().slice(0, 10);
+          }
         }
       }
       dates.push({ label, dateText, iso });

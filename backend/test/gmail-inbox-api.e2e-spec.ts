@@ -210,6 +210,11 @@ describe('Gmail inbox API (e2e)', () => {
           index === 0
             ? [
                 {
+                  label: 'Today',
+                  dateText: 'today',
+                  iso: new Date(now).toISOString().slice(0, 10),
+                },
+                {
                   label: 'Later',
                   dateText: 'in two days',
                   iso: new Date(now + 2 * 86_400_000).toISOString(),
@@ -267,8 +272,13 @@ describe('Gmail inbox API (e2e)', () => {
     expect(summary.total).toBe(60);
     expect(summary.unhandledActions).toBe(16);
     expect(summary.byCategory).toMatchObject({ INTERVIEW: 30, OFFER: 30 });
-    expect(summary.upcoming.map((item) => item.label)).toEqual(['Soon', 'Later']);
-    expect(summary.upcoming.every((item) => Date.parse(item.iso ?? '') > now)).toBe(true);
+    expect(summary.upcoming.map((item) => item.label)).toEqual(['Today', 'Soon', 'Later']);
+    const today = new Date(now).toISOString().slice(0, 10);
+    expect(
+      summary.upcoming.every((item) =>
+        item.iso?.length === 10 ? item.iso >= today : Date.parse(item.iso ?? '') > now,
+      ),
+    ).toBe(true);
   });
 
   it('PATCH marks an email handled and DELETE removes only the local copy without Gmail writes or reimport', async () => {
@@ -307,6 +317,10 @@ describe('Gmail inbox API (e2e)', () => {
 
   it('isolates user B from user A emails, tasks, and Gmail connection', async () => {
     const { session: owner, connection } = await connected();
+    await fx.prisma.emailSyncState.update({
+      where: { connectionId: connection.id },
+      data: { lastAdded: 2, lastFailed: 1, lastSkipped: 4 },
+    });
     const foreign = await seedEmail(connection.id, owner.user.id, {
       gmailMessageId: 'owner-only',
       subject: 'Owner only subject',
@@ -327,16 +341,22 @@ describe('Gmail inbox API (e2e)', () => {
     const summary = await fx.request('GET', '/api/v1/inbox/summary', other);
     const taskResponse = await fx.request('GET', `/api/v1/tasks/${task.id}`, other);
     const status = await fx.request('GET', '/api/v1/integrations/gmail', other);
+    const ownerStatus = await fx.request('GET', '/api/v1/integrations/gmail', owner);
     const otherSync = await fx.request('POST', '/api/v1/integrations/gmail/sync', other);
     const otherDisconnect = await fx.request('DELETE', '/api/v1/integrations/gmail', other, {});
     const update = await fx.request('PATCH', `/api/v1/inbox/emails/${foreign.id}`, other, {
       handled: true,
     });
     const remove = await fx.request('DELETE', `/api/v1/inbox/emails/${foreign.id}`, other);
+    const otherStatusBody = JSON.parse(status.body) as { lastSync: unknown };
     expect(JSON.parse(list.body)).toEqual({ items: [], nextCursor: null, jobAlertCount: 0 });
     expect(JSON.parse(summary.body)).toMatchObject({ total: 0, unhandledActions: 0 });
     expect(taskResponse.statusCode).toBe(404);
     expect(JSON.parse(status.body)).toMatchObject({ connected: false, account: null });
+    expect(JSON.parse(ownerStatus.body)).toMatchObject({
+      lastSync: { added: 2, failed: 1, skipped: 4 },
+    });
+    expect(otherStatusBody.lastSync).toBeNull();
     expect(otherSync.statusCode).toBe(409);
     expect(otherDisconnect.statusCode).toBe(204);
     expect(await fx.prisma.oAuthConnection.count({ where: { id: connection.id } })).toBe(1);
@@ -387,6 +407,12 @@ describe('Gmail inbox API (e2e)', () => {
           summary: 'valid',
           importantDates: { invalid: true },
         },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      fx.prisma.emailSyncState.update({
+        where: { connectionId: connection.id },
+        data: { lastFailed: -1 },
       }),
     ).rejects.toThrow();
     expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(0);

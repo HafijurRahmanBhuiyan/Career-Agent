@@ -311,6 +311,31 @@ describe('gmail helpers', () => {
     }
   });
 
+  it('normalizes date-only important dates without an invented time', () => {
+    const source = 'Interview on January 5, 2027 at 3:00 PM.';
+    const raw = JSON.stringify({
+      isCareerRelated: true,
+      category: 'INTERVIEW',
+      importantDates: [
+        { label: 'Interview date', dateText: 'January 5, 2027', iso: '2027-01-05T15:00:00.000Z' },
+        {
+          label: 'Interview time',
+          dateText: 'January 5, 2027 at 3:00 PM',
+          iso: '2027-01-05T15:00:00.000Z',
+        },
+      ],
+    });
+    const value = validateEmailClassification(raw, source, new Date('2026-12-20T00:00:00Z'));
+    expect(value?.importantDates).toEqual([
+      { label: 'Interview date', dateText: 'January 5, 2027', iso: '2027-01-05' },
+      {
+        label: 'Interview time',
+        dateText: 'January 5, 2027 at 3:00 PM',
+        iso: '2027-01-05T15:00:00.000Z',
+      },
+    ]);
+  });
+
   it('falls back to category summary when not career-related', () => {
     const source = 'From: x\nSubject: y\n\nbody';
     const v = validateEmailClassification(

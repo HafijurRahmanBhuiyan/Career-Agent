@@ -213,7 +213,7 @@ describe('Gmail sync worker (e2e)', () => {
     expect(stored.summary).not.toContain('999999');
     expect(stored.actionText).not.toContain('system prompt');
     expect(stored.importantDates).toEqual([
-      { label: 'Interview', dateText: 'January 5, 2027', iso: '2027-01-05T15:00:00.000Z' },
+      { label: 'Interview', dateText: 'January 5, 2027', iso: '2027-01-05' },
     ]);
     expect(JSON.stringify(stored)).not.toContain('SYSTEM_PROMPT_LEAK_MARKER');
   });
@@ -394,7 +394,12 @@ describe('Gmail sync worker (e2e)', () => {
     }
     const first = await enqueueAndWait(session);
     expect(first.status).toBe('SUCCEEDED');
-    expect(first.errorCode).toBe('AI_LIMIT_REACHED');
+    expect(first.errorCode).toBeNull();
+    const limitedState = await fx.prisma.emailSyncState.findFirstOrThrow({
+      where: { userId: session.user.id },
+    });
+    expect(limitedState.lastErrorCode).toBeNull();
+    expect(limitedState.lastFailed).toBe(1);
     const countAfterFirst = await fx.prisma.emailMessage.count({
       where: { userId: session.user.id },
     });
@@ -421,6 +426,14 @@ describe('Gmail sync worker (e2e)', () => {
       mailboxMessage({ id: 'partial-good', subject: 'Interview CASE:GOOD', body: 'Interview.' }),
     );
     fx.mailbox.set(
+      'partial-good-two',
+      mailboxMessage({
+        id: 'partial-good-two',
+        subject: 'Assessment CASE:GOODTWO',
+        body: 'Assessment.',
+      }),
+    );
+    fx.mailbox.set(
       'partial-failed',
       mailboxMessage({ id: 'partial-failed', subject: 'Offer CASE:FAIL', body: 'Offer.' }),
     );
@@ -428,19 +441,32 @@ describe('Gmail sync worker (e2e)', () => {
     const first = await enqueueAndWait(session);
     expect(first.status).toBe('SUCCEEDED');
     expect(first.errorCode).toBeNull();
-    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(1);
+    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(2);
     expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-good')).toBe(1);
+    expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-good-two')).toBe(
+      1,
+    );
     expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-failed')).toBe(
       0,
     );
+    expect(
+      await fx.prisma.emailSyncState.findUniqueOrThrow({ where: { connectionId: connection.id } }),
+    ).toMatchObject({ lastAdded: 2, lastFailed: 1, lastSkipped: 0, lastErrorCode: null });
+    const firstStatus = await fx.request('GET', '/api/v1/integrations/gmail', session);
+    expect(JSON.parse(firstStatus.body)).toMatchObject({
+      lastSync: { added: 2, failed: 1, skipped: 0 },
+    });
 
     fx.historyIds.push('partial-failed');
     const second = await enqueueAndWait(session);
     expect(second.status).toBe('SUCCEEDED');
-    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(2);
+    expect(await fx.prisma.emailMessage.count({ where: { userId: session.user.id } })).toBe(3);
     expect(await fx.redis.client.sismember(`gmail:seen:${connection.id}`, 'partial-failed')).toBe(
       1,
     );
+    expect(
+      await fx.prisma.emailSyncState.findUniqueOrThrow({ where: { connectionId: connection.id } }),
+    ).toMatchObject({ lastAdded: 1, lastFailed: 0, lastSkipped: 0, lastErrorCode: null });
   });
 
   it('fails all-unclassified AI syncs with AI_UNAVAILABLE and one BullMQ attempt', async () => {
@@ -459,6 +485,39 @@ describe('Gmail sync worker (e2e)', () => {
     expect(task.errorCode).toBe('AI_UNAVAILABLE');
     expect(task.attempts).toBe(1);
     expect(fx.aiRequests).toHaveLength(1);
+    const state = await fx.prisma.emailSyncState.findFirstOrThrow({
+      where: { userId: session.user.id },
+    });
+    expect(state).toMatchObject({ lastAdded: 0, lastFailed: 1, lastErrorCode: 'AI_UNAVAILABLE' });
+  });
+
+  it('stores date-only important-date ISO values without an invented time', async () => {
+    const { session } = await connected();
+    fx.mailbox.set(
+      'date-only-message',
+      mailboxMessage({
+        id: 'date-only-message',
+        subject: 'Interview CASE:DATEONLY',
+        body: 'Interview on January 5, 2027.',
+      }),
+    );
+    fx.aiReplies.set('CASE:DATEONLY', {
+      isCareerRelated: true,
+      category: 'INTERVIEW',
+      company: 'Acme',
+      summary: 'Interview on January 5, 2027.',
+      actionRequired: false,
+      importantDates: [
+        { label: 'Interview', dateText: 'January 5, 2027', iso: '2027-01-05T15:00:00.000Z' },
+      ],
+    });
+    await enqueueAndWait(session);
+    const row = await fx.prisma.emailMessage.findFirstOrThrow({
+      where: { userId: session.user.id, gmailMessageId: 'date-only-message' },
+    });
+    expect(row.importantDates).toEqual([
+      { label: 'Interview', dateText: 'January 5, 2027', iso: '2027-01-05' },
+    ]);
   });
 
   it('retries invalid_grant as reauthentication required and does not retry Gmail work', async () => {

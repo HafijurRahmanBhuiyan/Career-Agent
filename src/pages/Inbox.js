@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import { html } from '../lib/html.js';
 import { Hd, Emp } from '../components/Common.js';
-import { getGmailStatus, connectGmail, disconnectGmail, startGmailSync, getInboxSummary, getInboxEmails, setEmailHandled, deleteEmail, cleanupJobAlerts, getTask, isAllowedGoogleAuthorizeUrl, flashText, gmailWebUrl, createTaskPollScheduler, taskText, getEnabledProviderNames } from '../api/inbox.js';
+import { getGmailStatus, connectGmail, disconnectGmail, startGmailSync, getInboxSummary, getInboxEmails, setEmailHandled, deleteEmail, cleanupJobAlerts, getTask, isAllowedGoogleAuthorizeUrl, flashText, gmailWebUrl, formatInboxDate, createTaskPollScheduler, taskText, getEnabledProviderNames } from '../api/inbox.js';
 
 const CATS=['All','INTERVIEW','ASSESSMENT','OFFER','APPLICATION_UPDATE','REJECTION','OTHER_CAREER'];
 const LABEL={All:'All',INTERVIEW:'Interviews',ASSESSMENT:'Assessments',OFFER:'Offers',APPLICATION_UPDATE:'Updates',REJECTION:'Rejections',OTHER_CAREER:'Other'};
 const CAT_COLOR={INTERVIEW:'#0a66c2',ASSESSMENT:'#7c5cdb',OFFER:'#1f8f5f',APPLICATION_UPDATE:'#6b7c93',REJECTION:'#d46060',OTHER_CAREER:'#6b7c93'};
 
-function fmtDate(v){ if(!v) return ''; try{ return new Date(v).toLocaleString(); }catch{return String(v);} }
+function fmtDate(v){ return formatInboxDate(v); }
 function Inbox({setConn}){
   const [status,setStatus]=useState({loading:true,configured:false,connected:false,status:null,account:null,flash:null,lastSyncedAt:null});
   const [summary,setSummary]=useState({total:0,unhandledActions:0,jobAlertCount:0,byCategory:{},upcoming:[]});
@@ -29,7 +29,7 @@ function Inbox({setConn}){
 
   const onConnect=async()=>{ setErr(''); setNotice(''); if(!ack) return; setBusy('connect'); try{ const r=await connectGmail(); if(!isAllowedGoogleAuthorizeUrl(r.authorizeUrl)) throw new Error('Unexpected authorization URL.'); window.location.assign(r.authorizeUrl); }catch(e){ setErr(e.message||'Could not start Gmail connection.'); setBusy(''); } };
   const onDisconnect=async()=>{ if(!confirmDisconnect){ setConfirmDisconnect(true); return; } setBusy('disconnect'); setErr(''); try{ await disconnectGmail(deleteImported); setConfirmDisconnect(false); setStatus(s=>({...s,connected:false,account:null,status:null})); setItems([]); setSummary({total:0,unhandledActions:0,byCategory:{},upcoming:[]}); setConn&&setConn(v=>({...v,gmail:0})); setNotice(deleteImported?'Gmail disconnected and imported emails removed.':'Gmail disconnected. Imported emails kept.'); }catch(e){ setErr(e.message||'Could not disconnect Gmail.'); } finally{ setBusy(''); } };
-  const onSync=async()=>{ setBusy('sync'); setErr(''); setNotice(''); try{ const r=await startGmailSync(); const id=r?.task?.id; if(!id){ setBusy(''); return; } const poll=createTaskPollScheduler(async()=>{ const t=await getTask(id); setTask(t); if(t.status==='SUCCEEDED'||t.status==='FAILED'){ pollRef.current?.stop(); setBusy(''); setNotice(taskText(t)); await loadSummary(); await loadList(true,null); } }); pollRef.current=poll; poll.start(); }catch(e){ setErr(e.message||'Could not start sync.'); setBusy(''); } };
+  const onSync=async()=>{ setBusy('sync'); setErr(''); setNotice(''); try{ const r=await startGmailSync(); const id=r?.task?.id; if(!id){ setBusy(''); return; } const poll=createTaskPollScheduler(async()=>{ const t=await getTask(id); setTask(t); if(t.status==='SUCCEEDED'||t.status==='FAILED'){ pollRef.current?.stop(); setBusy(''); const currentStatus=await getGmailStatus(); setStatus(s=>({...s,...currentStatus,loading:false})); const completed={...t,result:currentStatus.lastSync||{added:0,failed:0,skipped:0}}; setTask(completed); setNotice(taskText(completed)); await loadSummary(); await loadList(true,null); } }); pollRef.current=poll; poll.start(); }catch(e){ setErr(e.message||'Could not start sync.'); setBusy(''); } };
   const onToggleHandled=async(item)=>{ try{ const updated=await setEmailHandled(item.id,!item.handled); setItems(arr=>arr.map(x=>x.id===item.id?updated:x)); loadSummary(); }catch(e){ setErr(e.message||'Could not update email.'); } };
   const onDelete=async(id)=>{ if(confirmDeleteId!==id){ setConfirmDeleteId(id); return; } try{ await deleteEmail(id); setItems(arr=>arr.filter(x=>x.id!==id)); setConfirmDeleteId(null); loadSummary(); }catch(e){ setErr(e.message||'Could not remove email.'); } };
   const onCleanupAlerts=async()=>{ if(!confirmCleanupAlerts){ setConfirmCleanupAlerts(true); return; } try{ const result=await cleanupJobAlerts(); setConfirmCleanupAlerts(false); setNotice(`Removed ${result.removed} job alerts.`); await loadSummary(); await loadList(true,null); }catch(e){ setErr(e.message||'Could not remove job alerts.'); } };
@@ -67,7 +67,7 @@ function Inbox({setConn}){
         <div class="row" style=${{justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
           <div style=${{minWidth:0}}>
             <div style=${{fontWeight:600}}>${status.account?.email||'Connected Gmail account'}</div>
-            <div style=${{fontSize:12,color:'var(--mu)'}}>Last synced: ${status.lastSyncedAt?fmtDate(status.lastSyncedAt):'Never'}${task?` • ${taskText(task)}`:''}</div>
+            <div style=${{fontSize:12,color:'var(--mu)'}}>Last synced: ${status.lastSyncedAt?`${fmtDate(status.lastSyncedAt)}${status.lastSync?` (${status.lastSync.added} added, ${status.lastSync.failed} failed)`:''}`:'Never'}${task?` • ${taskText(task)}`:''}</div>
           </div>
           <label style=${{display:'flex',gap:8,alignItems:'center',fontSize:12,color:'var(--mu)'}}>
             <input type="checkbox" checked=${deleteImported} onChange=${e=>setDeleteImported(e.target.checked)} /> Also delete imported emails on disconnect

@@ -13,7 +13,7 @@ type SummaryRow = {
   emailId: string;
   label: string;
   dateText: string;
-  iso: Date | null;
+  iso: string | null;
   subject: string;
   category: string;
 };
@@ -53,13 +53,24 @@ export class GmailInboxService {
       }),
       this.prisma.$queryRaw<SummaryRow[]>`
         SELECT m.id as "emailId", d->>'label' as label, d->>'dateText' as "dateText",
-          CASE WHEN d->>'iso' IS NOT NULL THEN (d->>'iso')::timestamptz ELSE NULL END as iso,
+          CASE
+            WHEN d->>'iso' IS NULL THEN NULL
+            WHEN d->>'iso' ~ '^\\d{4}-\\d{2}-\\d{2}$' THEN d->>'iso'
+            ELSE (d->>'iso')::timestamptz::text
+          END as iso,
           m.subject, m.category::text as category
         FROM email_messages m, jsonb_array_elements(m.important_dates) d
         WHERE m.user_id = ${userId}::uuid
           AND (d->>'iso') IS NOT NULL
-          AND (d->>'iso')::timestamptz >= NOW()
-        ORDER BY (d->>'iso')::timestamptz ASC
+          AND CASE
+            WHEN d->>'iso' ~ '^\\d{4}-\\d{2}-\\d{2}$' THEN (d->>'iso')::date >= CURRENT_DATE
+            ELSE (d->>'iso')::timestamptz >= NOW()
+          END
+        ORDER BY CASE
+          WHEN d->>'iso' ~ '^\\d{4}-\\d{2}-\\d{2}$'
+            THEN (d->>'iso')::date::timestamp AT TIME ZONE 'UTC'
+          ELSE (d->>'iso')::timestamptz
+        END ASC
         LIMIT 10
       `.catch((): SummaryRow[] => []),
       this.prisma.emailMessage.findMany({
@@ -85,7 +96,11 @@ export class GmailInboxService {
         emailId: u.emailId,
         label: String(u.label ?? ''),
         dateText: String(u.dateText ?? ''),
-        iso: u.iso ? new Date(u.iso).toISOString() : null,
+        iso: u.iso
+          ? /^\d{4}-\d{2}-\d{2}$/.test(u.iso)
+            ? u.iso
+            : new Date(u.iso).toISOString()
+          : null,
         subject: u.subject,
         category: u.category,
       })),
