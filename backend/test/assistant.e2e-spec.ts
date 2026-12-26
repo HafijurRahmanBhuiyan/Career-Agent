@@ -349,6 +349,43 @@ describe('AI Career Assistant (e2e)', () => {
     expect(await fx.prisma.assistantSettings.count({ where: { userId: session.user.id } })).toBe(0);
   });
 
+  it('accepts raw-newline JSON and prose replies from the fake AI server', async () => {
+    const session = await fx.session();
+    await fx.createAiProvider(session.user.id);
+    fx.aiReplies.set('CASE:rawjson', [
+      `{"type":"final","answer":"Line one
+- line two","actions":[]}`,
+    ]);
+    const raw = await fx.request('POST', '/api/v1/assistant/chat', session, {
+      message: 'CASE:rawjson give bullets',
+    });
+    expect(raw.statusCode).toBe(200);
+    const rawBody = JSON.parse(raw.body) as { assistantMessage: { content: string } };
+    expect(rawBody.assistantMessage.content).toContain('Line one');
+    expect(rawBody.assistantMessage.content).toContain('- line two');
+
+    fx.aiReplies.set('CASE:prose', ['This is a plain text answer with no JSON wrapper at all.']);
+    const prose = await fx.request('POST', '/api/v1/assistant/chat', session, {
+      message: 'CASE:prose answer plainly',
+    });
+    expect(prose.statusCode).toBe(200);
+    const proseBody = JSON.parse(prose.body) as {
+      assistantMessage: { content: string; toolsUsed: string[]; actions: unknown[] };
+    };
+    expect(proseBody.assistantMessage.content).toContain('plain text answer');
+    expect(proseBody.assistantMessage.toolsUsed).toEqual([]);
+    expect(proseBody.assistantMessage.actions).toEqual([]);
+
+    const messages = await fx.prisma.assistantMessage.findMany({
+      where: { userId: session.user.id },
+      orderBy: { createdAt: 'asc' },
+      select: { role: true, content: true },
+    });
+    expect(messages.filter((m) => m.role === 'USER')).toHaveLength(2);
+    expect(messages.filter((m) => m.role === 'ASSISTANT')).toHaveLength(2);
+    expect(messages.some((m) => m.content.includes('Line one'))).toBe(true);
+    expect(messages.some((m) => m.content.includes('plain text answer'))).toBe(true);
+  });
   it('does not save messages when the model returns invalid JSON twice', async () => {
     const session = await fx.session();
     await fx.createAiProvider(session.user.id);

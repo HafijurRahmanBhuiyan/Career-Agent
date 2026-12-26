@@ -1,8 +1,15 @@
+import { parseModelJson, type ModelJsonReason } from '../../../common/model-json';
+
 export type AssistantAction = { type: string; [key: string]: unknown };
 
 export type AgentReply =
   | { type: 'tools'; calls: Array<{ tool: string; args: Record<string, unknown> }> }
   | { type: 'final'; answer: string; actions: AssistantAction[] };
+
+export type AgentReplyReason = ModelJsonReason | 'unknown_type' | 'schema_mismatch';
+
+export type AgentReplyResult =
+  { ok: true; reply: AgentReply } | { ok: false; reason: AgentReplyReason };
 
 export function stripControlCharacters(
   value: string,
@@ -17,37 +24,49 @@ export function stripControlCharacters(
     .join('');
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ownString(record: Record<string, unknown>, key: string): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return undefined;
+  const value = record[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function parseAgentReplyDetailed(text: string): AgentReplyResult {
+  const parsed = parseModelJson(text);
+  if (!parsed.ok) return parsed;
+  if (!isRecord(parsed.value)) return { ok: false, reason: 'schema_mismatch' };
+  const record = parsed.value;
+  const type = ownString(record, 'type');
+  if (type === 'tools') {
+    if (!Object.prototype.hasOwnProperty.call(record, 'calls') || !Array.isArray(record.calls))
+      return { ok: false, reason: 'schema_mismatch' };
+    if (record.calls.length > 3) return { ok: false, reason: 'schema_mismatch' };
+    const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+    for (const entry of record.calls) {
+      if (!isRecord(entry)) return { ok: false, reason: 'schema_mismatch' };
+      const tool = ownString(entry, 'tool');
+      if (!tool || !isRecord(entry.args)) return { ok: false, reason: 'schema_mismatch' };
+      calls.push({ tool, args: entry.args });
+    }
+    return { ok: true, reply: { type: 'tools', calls } };
+  }
+  if (type === 'final') {
+    const answer = ownString(record, 'answer');
+    if (answer === undefined) return { ok: false, reason: 'schema_mismatch' };
+    const actions = Array.isArray(record.actions) ? (record.actions as AssistantAction[]) : [];
+    return { ok: true, reply: { type: 'final', answer, actions } };
+  }
+  if (type === undefined) return { ok: false, reason: 'schema_mismatch' };
+  return { ok: false, reason: 'unknown_type' };
+}
+
 export function parseAgentReply(text: string): AgentReply {
-  const candidate = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '');
-  const value: unknown = JSON.parse(candidate);
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid');
-  const record = value as Record<string, unknown>;
-  if (record.type === 'tools' && Array.isArray(record.calls) && record.calls.length <= 3) {
-    const calls = record.calls.map((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('invalid');
-      const call = entry as Record<string, unknown>;
-      if (
-        typeof call.tool !== 'string' ||
-        !call.args ||
-        typeof call.args !== 'object' ||
-        Array.isArray(call.args)
-      )
-        throw new Error('invalid');
-      return { tool: call.tool, args: call.args as Record<string, unknown> };
-    });
-    return { type: 'tools', calls };
-  }
-  if (record.type === 'final' && typeof record.answer === 'string') {
-    return {
-      type: 'final',
-      answer: record.answer,
-      actions: Array.isArray(record.actions) ? (record.actions as AssistantAction[]) : [],
-    };
-  }
-  throw new Error('invalid');
+  const result = parseAgentReplyDetailed(text);
+  if (!result.ok) throw new Error(result.reason);
+  return result.reply;
 }
 
 export function cleanAssistantAnswer(value: string, allowedUrls: Set<string> = new Set()): string {

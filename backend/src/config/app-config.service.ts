@@ -255,6 +255,9 @@ export class AppConfigService {
   get assistantToolOutputChars(): number {
     return this.values.assistantToolOutputChars;
   }
+  get assistantDebugReplies(): boolean {
+    return this.values.assistantDebugReplies;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

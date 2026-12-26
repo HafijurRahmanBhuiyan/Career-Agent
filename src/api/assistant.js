@@ -9,6 +9,7 @@ export function assistantErrorText(error){if(error?.code==='AI_NOT_CONFIGURED')r
 export function chatBody(message,conversationId){return{message:String(message||'').trim().slice(0,2000),...(conversationId?{conversationId}: {})}}
 export function normalizeConversations(value={}){return{items:Array.isArray(value.items)?value.items:[],max:Number(value.max)||50}}
 export function normalizeConversation(value={}){return{conversation:value.conversation||null,messages:Array.isArray(value.messages)?value.messages:[]}}
+export function restoreDraftOnFailure(currentDraft,sentMessage){return currentDraft?currentDraft:sentMessage}
 export function getConversations(){return apiFetch('/assistant/conversations').then(normalizeConversations)}
 export function getConversation(id){return apiFetch(`/assistant/conversations/${encodeURIComponent(id)}`).then(normalizeConversation)}
 export function sendAssistantMessage(message,conversationId){return apiFetch('/assistant/chat',{method:'POST',body:chatBody(message,conversationId)})}

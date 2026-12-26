@@ -15,6 +15,7 @@ export interface LlmGenerateInput {
   temperature?: number;
   maxTokens?: number;
   reasoningEffort?: 'low' | 'default';
+  jsonMode?: boolean;
   signal: AbortSignal;
 }
 
@@ -110,6 +111,21 @@ function anthropicModelSupportsTemperature(model: string): boolean {
   return !ANTHROPIC_ADAPTIVE_ONLY_MODEL_PREFIXES.some((prefix) => model.startsWith(prefix));
 }
 
+function supportsOpenAiJsonMode(baseUrl: string, model: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (host === 'api.openai.com' || host === 'api.mistral.ai' || host === 'api.cerebras.ai') {
+      return true;
+    }
+    if (host === 'api.groq.com') {
+      return GROQ_GPT_OSS_LOW_REASONING_MODELS.includes(model);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 class OpenAICompatibleProvider implements LlmProvider {
   constructor(
     private readonly apiKey: string,
@@ -121,16 +137,23 @@ class OpenAICompatibleProvider implements LlmProvider {
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const modelKwargs: Record<string, unknown> = {};
+    if (
+      this.isGroqHost &&
+      input.reasoningEffort === 'low' &&
+      GROQ_GPT_OSS_LOW_REASONING_MODELS.includes(input.model)
+    ) {
+      modelKwargs.reasoning_effort = 'low';
+    }
+    if (input.jsonMode && supportsOpenAiJsonMode(this.baseUrl, input.model)) {
+      modelKwargs.response_format = { type: 'json_object' };
+    }
     const model = new ChatOpenAI({
       apiKey: this.apiKey,
       model: input.model,
       temperature: input.temperature ?? this.defaultTemperature ?? 0,
       ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
-      ...(this.isGroqHost &&
-      input.reasoningEffort === 'low' &&
-      GROQ_GPT_OSS_LOW_REASONING_MODELS.includes(input.model)
-        ? { modelKwargs: { reasoning_effort: 'low' } }
-        : {}),
+      ...(Object.keys(modelKwargs).length ? { modelKwargs } : {}),
       maxRetries: 0,
       configuration: {
         baseURL: this.baseUrl,
@@ -213,6 +236,7 @@ class GeminiProvider implements LlmProvider {
         generationConfig: {
           temperature: input.temperature ?? 0,
           ...(input.maxTokens === undefined ? {} : { maxOutputTokens: input.maxTokens }),
+          ...(input.jsonMode ? { responseMimeType: 'application/json' } : {}),
           ...geminiThinkingConfig(model, input.reasoningEffort),
         },
       }),

@@ -100,6 +100,7 @@ function makeService(
       .mockImplementation(() => Promise.resolve({ count: ++redisCount, ttl: 60 })),
     setWithTtl: jest.fn(),
     delete: jest.fn().mockResolvedValue(undefined),
+    client: { get: jest.fn().mockResolvedValue(null) },
   };
   const service = new AiService(
     prisma as never,
@@ -108,7 +109,7 @@ function makeService(
     config as never,
     redis as never,
   );
-  return { service, updates, usageRows, prisma, encryption, factory };
+  return { service, updates, usageRows, prisma, encryption, factory, redis };
 }
 
 async function runAnthropicTestCall(status: number, responseBody: unknown) {
@@ -411,6 +412,60 @@ describe('AiService', () => {
     } finally {
       warning.mockRestore();
     }
+  });
+
+  it('retries once without json mode on HTTP 400 and remembers unsupported mode in redis', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const { service, redis, factory } = makeService({
+      providers: [
+        {
+          id: 'provider-a',
+          userId,
+          kind: AiProviderKind.OPENAI,
+          model: 'gpt-test',
+          baseUrl: 'https://api.openai.com/v1',
+          apiKeyEnc: 'ciphertext',
+          priority: 0,
+          enabled: true,
+        },
+      ],
+      generate: (_id, _signal, request) => {
+        calls.push(request as unknown as Record<string, unknown>);
+        if (calls.length === 1) {
+          return Promise.reject(new AiProviderError('BAD_REQUEST', undefined, { httpStatus: 400 }));
+        }
+        return Promise.resolve({
+          text: '{"type":"final","answer":"ok","actions":[]}',
+          inputTokens: 1,
+          outputTokens: 1,
+        });
+      },
+    });
+    await expect(
+      service.generate(userId, { ...input, jsonMode: true, feature: 'assistant' }),
+    ).resolves.toMatchObject({ text: '{"type":"final","answer":"ok","actions":[]}' });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ jsonMode: true });
+    expect(calls[1]?.jsonMode).not.toBe(true);
+    expect(redis.setWithTtl).toHaveBeenCalledWith(
+      expect.stringContaining('ai:json-mode-unsupported:provider-a:gpt-test'),
+      '1',
+      3600,
+    );
+    expect(factory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips json mode when redis remembers it is unsupported', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const { service, redis } = makeService({
+      generate: (_id, _signal, request) => {
+        calls.push(request as unknown as Record<string, unknown>);
+        return Promise.resolve({ text: 'ok', inputTokens: 1, outputTokens: 1 });
+      },
+    });
+    redis.client.get.mockResolvedValueOnce('1');
+    await service.generate(userId, { ...input, jsonMode: true });
+    expect(calls[0]?.jsonMode).not.toBe(true);
   });
 
   it('logs only local stack frames for UNKNOWN errors in development', async () => {

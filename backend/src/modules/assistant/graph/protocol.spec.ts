@@ -1,4 +1,4 @@
-import { cleanAssistantAnswer, parseAgentReply } from './protocol';
+import { cleanAssistantAnswer, parseAgentReply, parseAgentReplyDetailed } from './protocol';
 
 describe('assistant JSON protocol', () => {
   it('parses plain and fenced tool and final replies', () => {
@@ -10,8 +10,29 @@ describe('assistant JSON protocol', () => {
     ).toMatchObject({ type: 'final', answer: 'Hello' });
   });
 
-  it('rejects malformed replies and more than three parallel calls', () => {
-    expect(() => parseAgentReply('not json')).toThrow();
+  it('parses raw newlines inside JSON strings and think-prefixed replies', () => {
+    expect(
+      parseAgentReply('{"type":"final","answer":"Line 1\n- line 2","actions":[]}'),
+    ).toMatchObject({ answer: 'Line 1\n- line 2' });
+    expect(
+      parseAgentReply('<think>plan</think>{"type":"final","answer":"ok","actions":[]}'),
+    ).toMatchObject({ answer: 'ok' });
+  });
+
+  it('returns content-free reasons for malformed replies', () => {
+    expect(parseAgentReplyDetailed('not json')).toEqual({ ok: false, reason: 'no_json_object' });
+    expect(parseAgentReplyDetailed('{"type":"final","answer":"x"')).toEqual({
+      ok: false,
+      reason: 'truncated',
+    });
+    expect(parseAgentReplyDetailed('{"type":"maybe","answer":"x"}')).toEqual({
+      ok: false,
+      reason: 'unknown_type',
+    });
+    expect(parseAgentReplyDetailed('{"type":"final","actions":[]}')).toEqual({
+      ok: false,
+      reason: 'schema_mismatch',
+    });
     expect(() =>
       parseAgentReply(
         '{"type":"tools","calls":[{"tool":"a","args":{}},{"tool":"b","args":{}},{"tool":"c","args":{}},{"tool":"d","args":{}}]}',

@@ -7,7 +7,12 @@ import { EncryptionService } from '../secrets/encryption.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CircuitBreaker } from './circuit-breaker';
 import { LlmGenerateResult, LlmMessage, LlmProviderFactory } from './providers/llm-provider';
-import { AiProviderErrorCode, mapProviderError, providerFailureCause } from './provider-error';
+import {
+  AiProviderError,
+  AiProviderErrorCode,
+  mapProviderError,
+  providerFailureCause,
+} from './provider-error';
 import { RedisService } from '../../redis/redis.service';
 import { effectiveDailyLimit, parseRateLimitHeaders } from './ai-limits';
 
@@ -19,6 +24,7 @@ export interface AiGenerateInput {
   timeoutMs?: number;
   totalTimeoutMs?: number;
   reasoningEffort?: 'low' | 'default';
+  jsonMode?: boolean;
   requestId?: string | null;
 }
 
@@ -191,19 +197,39 @@ export class AiService {
         const provider = this.providers.create(candidate, key, (headers) => {
           rateSnapshot = parseRateLimitHeaders(headers);
         });
-        const result = await withAbort(
-          provider.generate({
-            messages: input.messages,
-            model,
-            ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
-            ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
-            ...(input.reasoningEffort === undefined
-              ? {}
-              : { reasoningEffort: input.reasoningEffort }),
+        const jsonMode =
+          input.jsonMode === true && !(await this.jsonModeUnsupported(candidate.id, model));
+        const run = (useJsonMode: boolean) =>
+          withAbort(
+            provider.generate({
+              messages: input.messages,
+              model,
+              ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+              ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+              ...(input.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: input.reasoningEffort }),
+              ...(useJsonMode ? { jsonMode: true } : {}),
+              signal,
+            }),
             signal,
-          }),
-          signal,
-        );
+          );
+        let result: LlmGenerateResult;
+        try {
+          result = await run(jsonMode);
+        } catch (error) {
+          if (
+            jsonMode &&
+            error instanceof AiProviderError &&
+            error.code === 'BAD_REQUEST' &&
+            error.httpStatus === 400
+          ) {
+            await this.rememberJsonModeUnsupported(candidate.id, model);
+            result = await run(false);
+          } else {
+            throw error;
+          }
+        }
         await this.storeRateSnapshot(candidate.id, rateSnapshot);
         this.circuit.success(candidate.id);
         try {
@@ -436,6 +462,31 @@ export class AiService {
         requestId: args.requestId,
       },
     });
+  }
+
+  private jsonModeUnsupportedKey(providerConfigId: string, model: string): string {
+    return `ai:json-mode-unsupported:${providerConfigId}:${model}`;
+  }
+
+  private async jsonModeUnsupported(providerConfigId: string, model: string): Promise<boolean> {
+    try {
+      return (
+        (await this.redis.client.get(this.jsonModeUnsupportedKey(providerConfigId, model))) === '1'
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async rememberJsonModeUnsupported(
+    providerConfigId: string,
+    model: string,
+  ): Promise<void> {
+    try {
+      await this.redis.setWithTtl(this.jsonModeUnsupportedKey(providerConfigId, model), '1', 3600);
+    } catch {
+      this.logger.warn(`AI json-mode memory storage failed provider=${providerConfigId}`);
+    }
   }
 
   private logProviderFailure(

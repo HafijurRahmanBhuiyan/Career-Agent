@@ -181,6 +181,7 @@ const rawEnvSchema = z
     ASSISTANT_MESSAGES_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(6),
     ASSISTANT_HISTORY_MESSAGES: z.coerce.number().int().min(0).max(20).default(8),
     ASSISTANT_TOOL_OUTPUT_CHARS: z.coerce.number().int().min(500).max(12_000).default(4_000),
+    ASSISTANT_DEBUG_REPLIES: booleanWithDefault(false),
     OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(600),
     GITHUB_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(12),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
@@ -304,6 +305,14 @@ const rawEnvSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['AI_ALLOW_PRIVATE_BASE_URLS'],
+        message: 'must be false in production',
+      });
+    }
+
+    if (env.NODE_ENV === 'production' && env.ASSISTANT_DEBUG_REPLIES) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ASSISTANT_DEBUG_REPLIES'],
         message: 'must be false in production',
       });
     }
@@ -432,6 +441,7 @@ export const envSchema = rawEnvSchema.transform((env) => ({
   assistantMessagesPerMinute: env.ASSISTANT_MESSAGES_PER_MINUTE,
   assistantHistoryMessages: env.ASSISTANT_HISTORY_MESSAGES,
   assistantToolOutputChars: env.ASSISTANT_TOOL_OUTPUT_CHARS,
+  assistantDebugReplies: env.ASSISTANT_DEBUG_REPLIES,
   oauthStateTtlSeconds: env.OAUTH_STATE_TTL_SECONDS,
   githubRequestsPerMinute: env.GITHUB_REQUESTS_PER_MINUTE,
   workerConcurrency: env.WORKER_CONCURRENCY,

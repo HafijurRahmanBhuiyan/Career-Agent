@@ -86,6 +86,7 @@ describe('loadConfig', () => {
       gmailSyncsPerMinute: 3,
       gmailRefreshSkewSeconds: 60,
       gmailIncludeJobAlerts: false,
+      assistantDebugReplies: false,
       assistantMaxSteps: 4,
       assistantMaxToolCalls: 6,
       assistantTotalTimeoutMs: 90_000,
@@ -319,6 +320,21 @@ describe('loadConfig', () => {
       aiBatchRequestTimeoutMs: 40_000,
       aiBatchTotalTimeoutMs: 180_000,
     });
+  });
+
+  it('rejects assistant debug replies in production and allows it outside production', () => {
+    expect(() =>
+      loadConfig({
+        ...LOCAL_ENV,
+        NODE_ENV: 'production',
+        WEB_ORIGIN: 'https://career.example.com',
+        ASSISTANT_DEBUG_REPLIES: 'true',
+      }),
+    ).toThrow(/ASSISTANT_DEBUG_REPLIES/);
+    expect(loadConfig({ ...LOCAL_ENV, ASSISTANT_DEBUG_REPLIES: 'true' })).toMatchObject({
+      assistantDebugReplies: true,
+    });
+    expect(loadConfig(LOCAL_ENV)).toMatchObject({ assistantDebugReplies: false });
   });
 
   it('validates job-provider credentials, limits and development URL overrides', () => {

@@ -327,6 +327,58 @@ describe('provider adapters against local provider-shaped endpoints', () => {
   });
 });
 
+describe('JSON mode request shaping', () => {
+  it('adds OpenAI-compatible json_object only on verified hosts/models', async () => {
+    for (const { baseUrl, model } of [
+      { baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-sol' },
+      { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
+      { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b' },
+      { baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+      { baseUrl: 'https://api.cerebras.ai/v1', model: 'qwen-3.8-27b' },
+    ]) {
+      const body = await captureProviderBody({
+        kind: AiProviderKind.OPENAI,
+        baseUrl,
+        model,
+        jsonMode: true,
+      });
+      expect(body.response_format).toEqual({ type: 'json_object' });
+    }
+
+    const unverifiedGroq = await captureProviderBody({
+      kind: AiProviderKind.GROQ,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'llama-3.3-70b-versatile',
+      jsonMode: true,
+    });
+    expect(unverifiedGroq).not.toHaveProperty('response_format');
+  });
+
+  it('does not add json_object for custom or openrouter-style hosts', async () => {
+    for (const baseUrl of ['https://openrouter.ai/api/v1', 'https://example.test/v1']) {
+      const body = await captureProviderBody({
+        kind: AiProviderKind.CUSTOM_OPENAI_COMPATIBLE,
+        baseUrl,
+        model: 'some-model',
+        jsonMode: true,
+      });
+      expect(body).not.toHaveProperty('response_format');
+    }
+  });
+
+  it('sets Gemini responseMimeType without removing thinking config', async () => {
+    const body = await captureProviderBody({
+      kind: AiProviderKind.GOOGLE_GEMINI,
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-3.5-flash-lite',
+      jsonMode: true,
+      reasoningEffort: 'low',
+    });
+    expect(body).toHaveProperty('generationConfig.responseMimeType', 'application/json');
+    expect(body).toHaveProperty('generationConfig.thinkingConfig', { thinkingLevel: 'low' });
+  });
+});
+
 describe('LlmProviderFactory Groq reasoning effort', () => {
   it('adds low reasoning effort only for Groq GPT-OSS requests on the exact Groq host', async () => {
     const groq = await captureProviderBody({
@@ -401,6 +453,7 @@ async function captureProviderBody(input: {
   baseUrl: string;
   model: string;
   reasoningEffort?: 'low' | 'default';
+  jsonMode?: boolean;
 }): Promise<Record<string, unknown>> {
   let requestBody: Record<string, unknown> | undefined;
   const fetch = jest.fn((_url: string | URL, init?: RequestInit): Promise<Response> => {
@@ -443,6 +496,7 @@ async function captureProviderBody(input: {
     ...callInput(),
     model: input.model,
     ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+    ...(input.jsonMode === undefined ? {} : { jsonMode: input.jsonMode }),
   });
   if (!requestBody) throw new Error('Fake provider request was not captured');
   return requestBody;
