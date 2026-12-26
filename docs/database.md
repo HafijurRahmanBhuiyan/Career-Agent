@@ -2,6 +2,8 @@
 
 The database schema includes authentication, the career profile, snapshot-based CV storage, AI provider configuration and usage, user-owned saved jobs, GitHub OAuth connections and public repository snapshots, LinkedIn post drafts and publishing history, and Gmail inbox synchronization alongside the PostgreSQL and Redis foundation.
 
+Migration `20261224000000_add_assistant` adds `assistant_conversations`, `assistant_messages`, the `AssistantRole` enum and `assistant_settings`. User and conversation foreign keys cascade on deletion. Constraints reject blank titles, message lengths outside 1–8000 characters, and non-array tool/action JSON. Per-user conversation and per-conversation message caps are enforced under a PostgreSQL advisory transaction lock. Tool results are not persisted in assistant message metadata.
+
 ## Versions
 
 | Component | Version |

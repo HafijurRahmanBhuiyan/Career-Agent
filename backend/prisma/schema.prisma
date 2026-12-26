@@ -139,6 +139,11 @@ enum LinkedInPostStatus {
   FAILED
 }
 
+enum AssistantRole {
+  USER
+  ASSISTANT
+}
+
 model User {
   id               String            @id @default(uuid(7)) @db.Uuid
   googleSub        String            @unique @map("google_sub")
@@ -173,6 +178,9 @@ model User {
 
   emailSyncStates EmailSyncState[]
   emailMessages   EmailMessage[]
+  assistantConversations AssistantConversation[]
+  assistantMessages AssistantMessage[]
+  assistantSettings AssistantSettings?
   @@map("users")
 }
 
@@ -577,4 +585,45 @@ model RepoAnalysis {
   updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("repo_analyses")
+}
+
+model AssistantConversation {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  userId        String             @map("user_id") @db.Uuid
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String             @db.VarChar(120)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastMessageAt DateTime           @default(now()) @map("last_message_at") @db.Timestamptz(3)
+  messages      AssistantMessage[]
+
+  @@index([userId, lastMessageAt(sort: Desc)])
+  @@map("assistant_conversations")
+}
+
+model AssistantMessage {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  conversationId String             @map("conversation_id") @db.Uuid
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String             @map("user_id") @db.Uuid
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           AssistantRole
+  content        String             @db.Text
+  toolsUsed      Json               @map("tools_used")
+  proposedActions Json              @map("proposed_actions")
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([conversationId, createdAt])
+  @@index([userId, createdAt])
+  @@map("assistant_messages")
+}
+
+model AssistantSettings {
+  userId     String   @id @map("user_id") @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  careerGoal String?  @map("career_goal") @db.VarChar(1000)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("assistant_settings")
 }

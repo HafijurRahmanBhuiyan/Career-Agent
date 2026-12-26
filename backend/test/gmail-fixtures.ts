@@ -98,7 +98,7 @@ export class GmailFixtures {
   private gmailBase = '';
   private aiBase = '';
 
-  async start(): Promise<void> {
+  async start(cleanDatabase = true): Promise<void> {
     const google = createServer((req, res) => void this.handleGoogle(req, res));
     const gmail = createServer((req, res) => void this.handleGmail(req, res));
     const ai = createServer((req, res) => void this.handleAi(req, res));
@@ -130,10 +130,11 @@ export class GmailFixtures {
     this.sessions = this.app.get(SessionService);
     this.redis = this.app.get(RedisService);
     await this.app.get(GmailWorker).start();
-    await this.reset();
+    await this.reset(cleanDatabase);
   }
 
-  async reset(): Promise<void> {
+  async reset(cleanDatabase = true): Promise<void> {
+    const ownedUserIds = [...this.userIds];
     const connections =
       this.userIds.size > 0
         ? await this.prisma.oAuthConnection.findMany({
@@ -146,13 +147,19 @@ export class GmailFixtures {
       await this.redis.delete(`gmail:sync:lock:${connection.id}`);
       await this.redis.delete(`gmail:refresh:lock:${connection.id}`);
     }
-    for (const userId of this.userIds) await this.redis.delete(`oauth:flash:${userId}:gmail`);
+    for (const userId of this.userIds) {
+      await this.redis.delete(`oauth:flash:${userId}:gmail`);
+      await this.redis.delete(`assistant:rpm:${userId}`);
+      await this.redis.delete(`assistant:lock:${userId}`);
+    }
     this.userIds.clear();
     for (const state of this.createdStates) {
       await this.redis.delete(`oauth:state:${createHash('sha256').update(state).digest('hex')}`);
     }
     this.createdStates.clear();
-    await resetAuthDatabase(this.prisma);
+    if (cleanDatabase) await resetAuthDatabase(this.prisma);
+    else if (ownedUserIds.length > 0)
+      await this.prisma.user.deleteMany({ where: { id: { in: ownedUserIds } } });
     this.mailbox.clear();
     this.historyIds.length = 0;
     this.historyResponseId = 'history-next';
@@ -206,7 +213,7 @@ export class GmailFixtures {
   }
 
   request(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     session?: TestSession,
     payload?: unknown,
@@ -408,15 +415,18 @@ export class GmailFixtures {
       json(res, failure.status, failure.body ?? { error: { message: 'fixture upstream failure' } });
       return;
     }
-    const configured = this.aiReplies.get(marker) ?? {
-      isCareerRelated: true,
-      category: 'INTERVIEW',
-      company: 'Acme',
-      summary: 'Interview invitation received.',
-      actionRequired: true,
-      actionText: 'Prepare for the interview.',
-      importantDates: [],
-    };
+    const replyQueue = this.aiReplies.get(marker);
+    const configured = Array.isArray(replyQueue)
+      ? (replyQueue as unknown[]).shift()
+      : (replyQueue ?? {
+          isCareerRelated: true,
+          category: 'INTERVIEW',
+          company: 'Acme',
+          summary: 'Interview invitation received.',
+          actionRequired: true,
+          actionText: 'Prepare for the interview.',
+          importantDates: [],
+        });
     json(res, 200, {
       id: 'fixture-completion',
       object: 'chat.completion',
@@ -425,7 +435,10 @@ export class GmailFixtures {
       choices: [
         {
           index: 0,
-          message: { role: 'assistant', content: JSON.stringify(configured) },
+          message: {
+            role: 'assistant',
+            content: typeof configured === 'string' ? configured : JSON.stringify(configured),
+          },
           finish_reason: 'stop',
         },
       ],

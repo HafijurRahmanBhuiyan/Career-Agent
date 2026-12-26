@@ -24,6 +24,6 @@ import { GmailInboxService } from './inbox.service';
     GmailWorker,
     GmailInboxService,
   ],
-  exports: [GmailWorker],
+  exports: [GmailWorker, GmailInboxService],
 })
 export class GmailModule {}

@@ -13,6 +13,6 @@ import { TasksController } from './tasks.controller';
   imports: [AuthModule, AiModule, IntegrationsModule, TaskQueueModule],
   controllers: [RepoAnalysisController, TasksController],
   providers: [RepoAnalysisService, RepoAnalysisProcessor, RepoAnalysisWorker],
-  exports: [RepoAnalysisWorker],
+  exports: [RepoAnalysisWorker, RepoAnalysisService],
 })
 export class RepoAnalysisModule {}

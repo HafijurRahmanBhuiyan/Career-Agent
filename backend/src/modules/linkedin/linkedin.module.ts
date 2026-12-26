@@ -13,5 +13,6 @@ import { LinkedInIntegrationService } from './linkedin-integration.service';
   imports: [AuthModule, SecretsModule, IntegrationsModule, AiModule],
   controllers: [LinkedInController, LinkedInSourcesController, LinkedInIntegrationController],
   providers: [LinkedInService, LinkedInIntegrationService],
+  exports: [LinkedInService],
 })
 export class LinkedInModule {}

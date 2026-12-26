@@ -86,6 +86,12 @@ describe('loadConfig', () => {
       gmailSyncsPerMinute: 3,
       gmailRefreshSkewSeconds: 60,
       gmailIncludeJobAlerts: false,
+      assistantMaxSteps: 4,
+      assistantMaxToolCalls: 6,
+      assistantTotalTimeoutMs: 90_000,
+      assistantMessagesPerMinute: 6,
+      assistantHistoryMessages: 8,
+      assistantToolOutputChars: 4_000,
       taskQueuePrefix: 'career-agent',
     });
   });
@@ -122,6 +128,21 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(ConfigurationError);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: '70000' })).toThrow(/PORT/);
     expect(() => loadConfig({ ...LOCAL_ENV, PORT: 'not-a-number' })).toThrow(/PORT/);
+  });
+
+  it('enforces assistant configuration ranges', () => {
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_MAX_STEPS: '9' })).toThrow(
+      /ASSISTANT_MAX_STEPS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_MAX_TOOL_CALLS: '0' })).toThrow(
+      /ASSISTANT_MAX_TOOL_CALLS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_TOTAL_TIMEOUT_MS: '9999' })).toThrow(
+      /ASSISTANT_TOTAL_TIMEOUT_MS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_HISTORY_MESSAGES: '21' })).toThrow(
+      /ASSISTANT_HISTORY_MESSAGES/,
+    );
   });
 
   it('requires the maximum account budget to be at least the default budget', () => {

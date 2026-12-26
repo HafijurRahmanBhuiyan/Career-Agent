@@ -1,5 +1,7 @@
 # Background jobs
 
+Assistant conversations are synchronous HTTP requests, not background jobs. The per-user in-flight lock and request rate limit are shared through Redis. The graph has a bounded recursion limit and calls `AiService.generate` with the batch request and total timeout settings, additionally bounded by `ASSISTANT_TOTAL_TIMEOUT_MS`. No assistant task rows or worker jobs are created.
+
 Phase 9 adds a BullMQ queue named `repo-analysis`, a separately runnable Nest application-context worker, durable task rows and a task-status API. Queue payloads contain only `{ taskRunId }`; the worker reloads ownership, the synced repository row and the active GitHub connection from PostgreSQL, decrypting the GitHub token only while processing. Explicitly requested repository ids need to belong to the user but do not need to be selected; omitting ids still targets selected repositories. The API readiness endpoint stays independent of Redis queue health. Task status responses include a queue health boolean.
 
 ## Verified BullMQ and Redis behavior

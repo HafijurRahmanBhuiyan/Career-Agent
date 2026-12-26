@@ -2,6 +2,8 @@
 
 Phase 3 introduces default-deny authorization for the API.
 
+Assistant routes require a session. Chat, settings updates and conversation deletion also require the configured Origin and CSRF token. User ids come only from the session. Conversation reads, deletes and settings are scoped to that id; foreign conversation ids return 404. Assistant data tools are read-only and proposed actions are checked against user-owned repositories or job results from the current request.
+
 ## Guards
 
 Global guards run in a fixed order:

@@ -2,6 +2,8 @@
 
 ## Current state (Phase 10b)
 
+Phase 12 adds a LangGraph.js career assistant. It reads user-scoped data through bounded tools, sends model calls through `AiService.generate`, saves conversations, and returns proposals that require an explicit user click. It does not execute actions itself.
+
 The repository contains a finished React + Vite frontend at the root and a NestJS 12 + Fastify 5 backend in `backend/`. The backend has a production-quality foundation:
 
 - REST API under `/api/v1` with URI versioning.

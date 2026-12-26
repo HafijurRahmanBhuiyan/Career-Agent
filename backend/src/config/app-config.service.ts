@@ -236,6 +236,25 @@ export class AppConfigService {
   get gmailIncludeJobAlerts(): boolean {
     return this.values.gmailIncludeJobAlerts;
   }
+
+  get assistantMaxSteps(): number {
+    return this.values.assistantMaxSteps;
+  }
+  get assistantMaxToolCalls(): number {
+    return this.values.assistantMaxToolCalls;
+  }
+  get assistantTotalTimeoutMs(): number {
+    return this.values.assistantTotalTimeoutMs;
+  }
+  get assistantMessagesPerMinute(): number {
+    return this.values.assistantMessagesPerMinute;
+  }
+  get assistantHistoryMessages(): number {
+    return this.values.assistantHistoryMessages;
+  }
+  get assistantToolOutputChars(): number {
+    return this.values.assistantToolOutputChars;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

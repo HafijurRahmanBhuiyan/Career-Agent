@@ -17,5 +17,6 @@ import { RenderConcurrencyLimiter } from './pdf/render-concurrency-limiter';
       useFactory: () => new RenderConcurrencyLimiter(),
     },
   ],
+  exports: [CvService],
 })
 export class CvModule {}

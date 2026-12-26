@@ -2,6 +2,8 @@
 
 Phase 6 adds encrypted provider configuration and an internal routing layer. The HTTP API manages provider records, runs a fixed connection check, and reports token usage. It does not accept arbitrary prompts and has no generic model-generation endpoint.
 
+Phase 12 adds the internal `assistant` feature through `AiService.generate`. This preserves configured provider fallback, usage rows, per-user daily token limits and timeout handling. The assistant graph does not call LangChain model providers directly.
+
 ## Architecture
 
 `AiProviderConfigService` stores owner-scoped provider settings and encrypts API keys through `EncryptionService`. Keys and ciphertext are write-only: list and mutation responses expose only `hasKey` and the final four characters. Saving a provider re-encrypts an existing key if its key id is no longer current. Catalog defaults apply only when a provider is created; already saved providers keep their saved model until the user changes it.
