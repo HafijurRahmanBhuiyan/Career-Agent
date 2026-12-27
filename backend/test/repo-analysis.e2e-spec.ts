@@ -190,7 +190,11 @@ describe('repository analysis API and worker (e2e)', () => {
   });
 
   beforeEach(async () => {
+    // Stop the worker before draining BullMQ keys so delayed/stalled jobs from the
+    // previous test cannot be picked up mid-clear and race with the next test.
+    await worker.stop();
     await clearQueuePrefix();
+    await worker.start();
     await resetAuthDatabase(prisma);
     aiBody = '';
     aiCalls = 0;
@@ -367,14 +371,28 @@ describe('repository analysis API and worker (e2e)', () => {
     });
   }
 
-  async function waitForTask(auth: { cookie: string; csrf: string }, id: string) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+  async function waitForTask(
+    auth: { cookie: string; csrf: string },
+    id: string,
+    options: { timeoutMs?: number } = {},
+  ) {
+    // The worker can be paused/resumed by tests and the full e2e suite can contend on
+    // the shared DB/Redis, so a fixed 100x100ms window was too tight and flaky.
+    // Poll the real task row status with a generous deadline instead of a short loop.
+    const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+    while (Date.now() < deadline) {
       const response = await request('GET', `/api/v1/tasks/${id}`, auth);
       const task = JSON.parse(response.body) as { status: string; errorCode?: string };
       if (task.status === 'SUCCEEDED' || task.status === 'FAILED') return task;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw new Error('Analysis task did not finish within the test window');
+    const final = JSON.parse((await request('GET', `/api/v1/tasks/${id}`, auth)).body) as {
+      status: string;
+      errorCode?: string;
+    };
+    throw new Error(
+      `Analysis task did not finish within the test window (status=${final.status}, errorCode=${String(final.errorCode ?? '')})`,
+    );
   }
 
   async function withWorkerPaused<T>(run: () => Promise<T>): Promise<T> {
