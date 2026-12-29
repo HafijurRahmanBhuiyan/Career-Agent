@@ -16,6 +16,20 @@ Repository analysis, CV improve, and CV tailor request low reasoning effort. Pro
 
 The repository-analysis worker may wait up to 180 seconds for the total AI call. BullMQ's Node worker renews job locks while an async processor is running; its default lock duration is 30 seconds and renewal interval is typically half the duration. The processor awaits network I/O rather than blocking the Node event loop, so lock renewal continues during a long provider call. No lock-duration override is needed for this timeout class. If CPU-heavy synchronous analysis is introduced later, it must be moved off the event loop or the lock-renewal behavior revisited. [BullMQ lock and stalled-job notes](https://docs.bullmq.io/bull/important-notes)
 
+### Assistant streaming (verified 2026-12-27)
+
+`AiService.generate` accepts optional `onDelta`, `onReset` and `streamIdleTimeoutMs`. Streaming is used only by the assistant's final-capable agent call path; all other features remain unchanged. Official documentation checked on **2026-12-27**:
+
+- **OpenAI Chat Completions** ([API reference](https://platform.openai.com/docs/api-reference/chat/create)): `stream: true` returns SSE `data:` frames whose `choices[].delta.content` carries incremental text and ends with `data: [DONE]`. `stream_options: { include_usage: true }` adds a final chunk with empty `choices` and `usage`.
+- **Groq** ([API reference](https://console.groq.com/docs/api-reference)): OpenAI-compatible `stream: true` SSE frames, `[DONE]` terminator, and documented `stream_options.include_usage`.
+- **Mistral** ([known limitations](https://docs.mistral.ai/resources/known-limitations)): OpenAI-compatible SSE streaming and documented `stream_options.include_usage` final usage chunk.
+- **Cerebras** ([chat completions](https://inference-docs.cerebras.ai/api-reference/chat-completions), [streaming](https://inference-docs.cerebras.ai/capabilities/streaming)): supports `stream: true` SSE without a documented `stream_options.include_usage` contract. Its docs state `response_format: { type: "json_object" }` is incompatible with `stream: true`, so the adapter skips `response_format` for Cerebras while streaming.
+- **OpenRouter** ([usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting)): `stream_options.include_usage` is deprecated/no-op; the adapter does not send it.
+- **Gemini** ([generateContent](https://ai.google.dev/api/generate-content), [streamGenerateContent](https://ai.google.dev/api/generate-content/stream-generate-content)): `models/<id>:streamGenerateContent?alt=sse` emits SSE frames with `candidates[].content.parts[].text`, `candidates[].finishReason`, and `usageMetadata`. The adapter reads those fields from the streamed frames.
+- **Anthropic** ([streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)): documents SSE `message_start` / `content_block_delta` frames; this adapter does not implement Anthropic streaming and emits one final delta instead.
+
+`stream_options.include_usage` is sent only for `api.openai.com`, `api.groq.com`, and `api.mistral.ai`. When a stream does not provide usage, `AiService` falls back to `estimateTokens`, so exactly one `ai_usage_records` row is still written per logical call; finish reason and provider fallback/timeout behavior are preserved. `ASSISTANT_STREAM_IDLE_MS` (default 30000, range 5000–120000) bounds gaps between provider chunks; `AiService`'s abort is authoritative and passes `idleMs + 2000` to the SSE reader. `onReset` fires before a jsonMode HTTP 400 retry, provider fallback after emitted text, or graph corrective retry.
+
 ### Assistant JSON mode (verified 2026-12-26)
 
 The assistant graph requests `jsonMode: true` for protocol replies. `AiService` applies JSON mode only for verified provider shapes and retries the same provider once without `jsonMode` on HTTP 400 before normal fallback; unsupported provider+model combinations are remembered in Redis for 1 hour (`ai:json-mode-unsupported:<providerConfigId>:<model>`).

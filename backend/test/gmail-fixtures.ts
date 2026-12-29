@@ -78,6 +78,7 @@ export class GmailFixtures {
   readonly aiRequests: string[] = [];
   readonly aiFailures = new Map<string, Array<{ status: number; body?: unknown }>>();
   readonly aiReplies = new Map<string, unknown>();
+  aiStreamChunkDelayMs = 0;
   readonly createdStates = new Set<string>();
   readonly userIds = new Set<string>();
   readonly prefix = `gmail-phase11-${process.pid}-${randomUUID()}`;
@@ -169,6 +170,7 @@ export class GmailFixtures {
     this.aiRequests.length = 0;
     this.aiFailures.clear();
     this.aiReplies.clear();
+    this.aiStreamChunkDelayMs = 0;
     this.logs.length = 0;
     this.tokenMode.status = 200;
     this.tokenMode.accessToken = GOOGLE_ACCESS;
@@ -427,6 +429,39 @@ export class GmailFixtures {
           actionText: 'Prepare for the interview.',
           importantDates: [],
         });
+    const content = typeof configured === 'string' ? configured : JSON.stringify(configured);
+    let parsedBody: { stream?: boolean } = {};
+    try {
+      parsedBody = JSON.parse(body) as { stream?: boolean };
+    } catch {
+      parsedBody = {};
+    }
+    if (parsedBody.stream === true) {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+      for (let i = 0; i < content.length; i += 6) {
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [{ index: 0, delta: { content: content.slice(i, i + 6) } }],
+          })}\n\n`,
+        );
+        if (this.aiStreamChunkDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.aiStreamChunkDelayMs));
+        }
+      }
+      res.write(
+        `data: ${JSON.stringify({
+          choices: [],
+          usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 },
+        })}\n\n`,
+      );
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
     json(res, 200, {
       id: 'fixture-completion',
       object: 'chat.completion',
@@ -437,7 +472,7 @@ export class GmailFixtures {
           index: 0,
           message: {
             role: 'assistant',
-            content: typeof configured === 'string' ? configured : JSON.stringify(configured),
+            content,
           },
           finish_reason: 'stop',
         },

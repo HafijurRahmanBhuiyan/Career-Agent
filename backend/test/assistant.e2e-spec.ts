@@ -427,4 +427,221 @@ describe('AI Career Assistant (e2e)', () => {
     expect(fx.logs.join('')).not.toContain('distinct-message-marker');
     expect(fx.logs.length).toBeGreaterThan(0);
   });
+
+  it('streams incremental status/delta/done events and saves the answer once', async () => {
+    const session = await fx.session();
+    await fx.createAiProvider(session.user.id);
+    fx.aiStreamChunkDelayMs = 30;
+    fx.aiReplies.set('CASE:stream', [
+      '{"type":"final","answer":"Streamed advice for your backend profile.","actions":[]}',
+    ]);
+    const response = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      message: 'CASE:stream advice please',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-accel-buffering']).toBe('no');
+    expect(response.headers['x-request-id']).toBeTruthy();
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    const events = parseSse(response.body);
+    expect(events[0]?.event).toBe('start');
+    expect(events.some((e) => e.event === 'status' && e.data.status === 'thinking')).toBe(true);
+    expect(events.some((e) => e.event === 'status' && e.data.status === 'writing')).toBe(true);
+    const deltas = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => (e.data as { text: string }).text);
+    expect(deltas.length).toBeGreaterThan(2);
+    expect(deltas.join('')).toBe('Streamed advice for your backend profile.');
+    const done = events.find((e) => e.event === 'done');
+    expect(done).toBeDefined();
+    expect((done?.data as { assistantMessage: { content: string } }).assistantMessage.content).toBe(
+      'Streamed advice for your backend profile.',
+    );
+    expect(events[events.length - 1]?.event).toBe('done');
+    expect(events.some((e) => e.event === 'error' || e.event === 'reset')).toBe(false);
+    expect(await fx.prisma.assistantMessage.count({ where: { userId: session.user.id } })).toBe(2);
+    const usage = await fx.prisma.aiUsageRecord.findMany({ where: { userId: session.user.id } });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      success: true,
+      inputTokens: 12,
+      outputTokens: 7,
+      feature: 'assistant',
+    });
+    expect(fx.logs.join('')).not.toContain('Streamed advice');
+    expect(fx.logs.join('')).not.toContain('advice please');
+  });
+
+  it('returns normal JSON errors before hijack for validation, limits, config and ownership', async () => {
+    expect(
+      (await fx.request('POST', '/api/v1/assistant/chat/stream', undefined, { message: 'hello' }))
+        .statusCode,
+    ).toBe(401);
+    const session = await fx.session();
+    expect(
+      (
+        await fx.request(
+          'POST',
+          '/api/v1/assistant/chat/stream',
+          session,
+          { message: 'hello' },
+          false,
+        )
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (await fx.request('POST', '/api/v1/assistant/chat/stream', session, { message: '   ' }))
+        .statusCode,
+    ).toBe(400);
+    const missing = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      message: 'Set up AI first',
+    });
+    expect(missing.statusCode).toBe(422);
+    expect(JSON.parse(missing.body)).toMatchObject({ error: { code: 'AI_NOT_CONFIGURED' } });
+    await fx.createAiProvider(session.user.id);
+    const other = await fx.session();
+    const foreign = await fx.prisma.assistantConversation.create({
+      data: { userId: other.user.id, title: 'Foreign chat' },
+    });
+    const denied = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      conversationId: foreign.id,
+      message: 'hello',
+    });
+    expect(denied.statusCode).toBe(404);
+    expect(JSON.parse(denied.body)).toMatchObject({ error: { code: 'NOT_FOUND' } });
+    await fx.redis.client.set(`assistant:rpm:${session.user.id}`, '6', 'EX', 60);
+    const limited = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      message: 'rate limited',
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(JSON.parse(limited.body)).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+    expect(await fx.redis.client.get(`assistant:lock:${session.user.id}`)).toBeNull();
+  });
+
+  it('emits tool status without leaking tool-request text', async () => {
+    const session = await fx.session();
+    await fx.createAiProvider(session.user.id);
+    fx.aiReplies.set('CASE:streamtools', [
+      '{"type":"tools","calls":[{"tool":"get_profile","args":{}}]}',
+      '{"type":"final","answer":"Your profile is ready.","actions":[]}',
+    ]);
+    const response = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      message: 'CASE:streamtools check profile',
+    });
+    expect(response.statusCode).toBe(200);
+    const events = parseSse(response.body);
+    expect(
+      events.some(
+        (e) =>
+          e.event === 'status' &&
+          e.data.status === 'tools' &&
+          (e.data.tools as string[] | undefined)?.includes('get_profile'),
+      ),
+    ).toBe(true);
+    const streamed = events
+      .filter((e) => e.event === 'delta')
+      .map((e) => (e.data as { text: string }).text)
+      .join('');
+    expect(streamed).toBe('Your profile is ready.');
+    expect(streamed).not.toContain('"type":"tools"');
+  });
+
+  it('emits reset before corrective retry so only the final answer remains', async () => {
+    const session = await fx.session();
+    await fx.createAiProvider(session.user.id);
+    fx.aiReplies.set('CASE:streamretry', [
+      '{"type":"final","answer":"Partial preliminary text","actions":[',
+      '{"type":"final","answer":"Final corrected text.","actions":[]}',
+    ]);
+    const response = await fx.request('POST', '/api/v1/assistant/chat/stream', session, {
+      message: 'CASE:streamretry retry please',
+    });
+    expect(response.statusCode).toBe(200);
+    const events = parseSse(response.body);
+    expect(events.some((e) => e.event === 'reset')).toBe(true);
+    let rendered = '';
+    for (const event of events) {
+      if (event.event === 'reset') rendered = '';
+      if (event.event === 'delta') rendered += (event.data as { text: string }).text;
+    }
+    expect(rendered).toBe('Final corrected text.');
+    const done = events.find((e) => e.event === 'done');
+    expect((done?.data as { assistantMessage: { content: string } }).assistantMessage.content).toBe(
+      'Final corrected text.',
+    );
+  });
+
+  it('finishes generation and saves the answer after the client disconnects', async () => {
+    const server = await fx.app.listen(0, '127.0.0.1');
+    const socket = server.address();
+    if (!socket || typeof socket === 'string') throw new Error('Failed to bind test server');
+    const address = `http://127.0.0.1:${socket.port}`;
+    const session = await fx.session();
+    await fx.createAiProvider(session.user.id);
+    fx.aiReplies.set('CASE:disconnect', [
+      '{"type":"final","answer":"Saved despite disconnect.","actions":[]}',
+    ]);
+    fx.aiStreamChunkDelayMs = 60;
+    const controller = new AbortController();
+    const res = await fetch(`${address}/api/v1/assistant/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: session.cookie,
+        'x-csrf-token': session.csrfToken,
+        origin: fx.config.webOrigin,
+      },
+      body: JSON.stringify({ message: 'CASE:disconnect please save' }),
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = res.body?.getReader();
+    expect(reader).toBeDefined();
+    const decoder = new TextDecoder();
+    let received = '';
+    while (!received.includes('event: delta')) {
+      const { value, done } = await reader!.read();
+      if (done) break;
+      received += decoder.decode(value, { stream: true });
+    }
+    expect(received).toContain('event: delta');
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const rows = await fx.prisma.assistantMessage.findMany({
+      where: { userId: session.user.id },
+      select: { role: true, content: true },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.role === 'ASSISTANT')?.content).toBe('Saved despite disconnect.');
+    expect(await fx.redis.client.get(`assistant:lock:${session.user.id}`)).toBeNull();
+  });
 });
+
+interface SseEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+function parseSse(body: string): SseEvent[] {
+  return body
+    .replace(/\r\n/g, '\n')
+    .split('\n\n')
+    .flatMap((block) => {
+      const lines = block.split('\n');
+      const event = lines.find((line) => line.startsWith('event: '))?.slice(7);
+      const raw = lines
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => line.slice(6))
+        .join('\n');
+      if (!event && !raw) return [];
+      let data: unknown = {};
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        data = { raw };
+      }
+      return [{ event: event ?? 'message', data: data as Record<string, unknown> }];
+    });
+}

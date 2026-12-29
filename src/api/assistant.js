@@ -1,4 +1,5 @@
-import { apiFetch } from './client.js';
+import { API_BASE_PATH, ApiError, apiFetch, getCsrfToken } from './client.js';
+import { readSseStream } from './sse.js';
 import { startGithubAnalysis } from './integrations.js';
 import { generateLinkedinPost } from './linkedin.js';
 import { saveJob } from './jobs.js';
@@ -13,6 +14,12 @@ export function restoreDraftOnFailure(currentDraft,sentMessage){return currentDr
 export function getConversations(){return apiFetch('/assistant/conversations').then(normalizeConversations)}
 export function getConversation(id){return apiFetch(`/assistant/conversations/${encodeURIComponent(id)}`).then(normalizeConversation)}
 export function sendAssistantMessage(message,conversationId){return apiFetch('/assistant/chat',{method:'POST',body:chatBody(message,conversationId)})}
+export class AssistantStreamDisconnectError extends Error{constructor(){super('Connection lost');this.name='AssistantStreamDisconnectError';this.code='NETWORK_ERROR';this.statusCode=0;this.streamDisconnected=true}}
+function canUseAssistantStream(){return typeof fetch==='function'&&typeof ReadableStream!=='undefined'&&typeof Response!=='undefined'&&'body'in Response.prototype}
+export async function sendAssistantMessageStream(message,conversationId,handlers={}){if(!canUseAssistantStream())return sendAssistantMessage(message,conversationId);const body=chatBody(message,conversationId);let response;try{response=await fetch(`${API_BASE_PATH}/assistant/chat/stream`,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-csrf-token':getCsrfToken()??''},body:JSON.stringify(body)})}catch{throw new AssistantStreamDisconnectError()}
+const type=response.headers?.get?.('content-type')||'';if(!type.includes('text/event-stream')||!response.body||typeof response.body.getReader!=='function')return sendAssistantMessage(message,conversationId);
+let saved=null;try{await readSseStream(response,(event)=>{const data=event.data||{};if(event.event==='status')handlers.onStatus?.(data.status,data.tools);else if(event.event==='delta')handlers.onDelta?.(data.text);else if(event.event==='reset')handlers.onReset?.();else if(event.event==='done'){saved=data;return false}else if(event.event==='error')throw new ApiError(Number(data.status)||500,data.code||'REQUEST_FAILED',data.message||'Request failed',data.requestId??null)})}catch(error){if(error instanceof ApiError)throw error;throw new AssistantStreamDisconnectError()}
+if(!saved)throw new AssistantStreamDisconnectError();return saved}
 export function deleteConversation(id){return apiFetch(`/assistant/conversations/${encodeURIComponent(id)}`,{method:'DELETE'})}
 export function getAssistantSettings(){return apiFetch('/assistant/settings')}
 export function saveAssistantSettings(careerGoal){return apiFetch('/assistant/settings',{method:'PUT',body:{careerGoal:careerGoal==null?null:String(careerGoal).slice(0,1000)}})}

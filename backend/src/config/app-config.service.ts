@@ -258,6 +258,12 @@ export class AppConfigService {
   get assistantDebugReplies(): boolean {
     return this.values.assistantDebugReplies;
   }
+  get assistantStreamIdleMs(): number {
+    return this.values.assistantStreamIdleMs;
+  }
+  get assistantStreamHeartbeatMs(): number {
+    return this.values.assistantStreamHeartbeatMs;
+  }
   get oauthStateTtlSeconds(): number {
     return this.values.oauthStateTtlSeconds;
   }

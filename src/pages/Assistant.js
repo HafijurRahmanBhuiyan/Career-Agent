@@ -5,20 +5,24 @@ import { ASSISTANT_PROMPTS, TOOL_LABELS, assistantErrorText, confirmAssistantAct
 import * as store from '../api/assistantStore.js';
 
 const friendlyTools=(names=[])=>[...new Set(names)].map(name=>TOOL_LABELS[name]||name).join(', ');
+const streamStatus=(item)=>{if(item.status==='reconnecting')return'Connection lost. Checking whether the answer was saved…';if(item.status==='tools')return'Looking at: '+friendlyTools(item.tools);if(item.status==='writing')return'Writing…';return'Thinking…'};
 
 function Assist({ go=()=>{}, T=()=>{} }) {
   const s = useSyncExternalStore(store.subscribe, store.getState, store.getState);
   const [confirmAction, setConfirmAction] = useState('');
   const transcript = useRef(null);
+  const nearBottom = useRef(true);
   const messages = store.getCurrentMessages();
-  const busy = store.isPendingForCurrentChat();
   const pendingAny = Boolean(s.pending);
   const currentId = s.currentId;
 
   useEffect(() => { store.init().catch(() => {}); }, []);
-  useEffect(() => { if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [messages.length, busy, s.notice, currentId]);
+  useEffect(() => { nearBottom.current = true; }, [currentId]);
+  useEffect(() => { const el=transcript.current; if(el&&nearBottom.current)el.scrollTop=el.scrollHeight; }, [messages.length, messages[messages.length-1]?.content, messages[messages.length-1]?.status, s.notice, currentId]);
 
+  const onScroll=()=>{const el=transcript.current;if(el)nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<80};
   const send = async (text) => {
+    nearBottom.current = true;
     try { await store.send(text); }
     catch (error) { T(assistantErrorText(error)); }
   };
@@ -48,7 +52,7 @@ function Assist({ go=()=>{}, T=()=>{} }) {
 
   return html`<section><${Hd} t="AI Assistant" p="Ask about jobs, your CV, skill gaps or your next career move."/><div class="g2" style=${{gridTemplateColumns:'minmax(0,1.55fr) minmax(260px,0.75fr)',alignItems:'start'}}>
     <div class="card chat" style=${{minWidth:0}}><div class="row" style=${{justifyContent:'space-between',marginBottom:12}}><h3 style=${{margin:0}}>Conversation</h3><button class="btn s" onClick=${() => { setConfirmAction(''); store.newChat(); }}>New chat</button></div>
-      <div class="msgs" ref=${transcript} style=${{minHeight:260,maxHeight:'58vh',overflowY:'auto'}}>${messages.length?messages.map((item,index)=>html`<div key=${index} class=${'m '+(item.role==='USER'?'u':'')} style=${{whiteSpace:'pre-wrap',overflowWrap:'anywhere',minWidth:0}}><div>${item.content}</div>${item.role==='ASSISTANT'&&item.toolsUsed?.length?html`<div class="mu sm" style=${{marginTop:8}}>Looked at: ${friendlyTools(item.toolsUsed)}</div>`:null}${item.role==='ASSISTANT'&&item.actions?.length?html`<div class="row" style=${{marginTop:10,flexWrap:'wrap'}}>${item.actions.map((action,actionIndex)=>{const key=`${currentId}:${index}:${actionIndex}:${action.type}`;const confirmed=confirmAction===key;return html`<button key=${key} class="btn s" onClick=${()=>runAction(action,key)}>${confirmed?'Confirm: ':''}${action.label}</button>`})}</div>`:null}</div>`):html`<div class="mu" style=${{padding:'26px 8px'}}>Ask about your career, or choose a prompt below.</div>`}${busy?html`<div class="m dots" aria-label="Assistant is typing"><span></span><span></span><span></span></div>`:null}</div>
+      <div class="msgs" ref=${transcript} onScroll=${onScroll} style=${{minHeight:260,maxHeight:'58vh',overflowY:'auto'}}>${messages.length?messages.map((item,index)=>html`<div key=${index} class=${'m '+(item.role==='USER'?'u':'')} style=${{whiteSpace:'pre-wrap',overflowWrap:'anywhere',minWidth:0}}><div>${item.content}${item.streaming?'▍':''}</div>${item.streaming?html`<div class="mu sm" style=${{marginTop:6}} aria-live="polite">${streamStatus(item)}</div>`:null}${item.role==='ASSISTANT'&&item.toolsUsed?.length?html`<div class="mu sm" style=${{marginTop:8}}>Looked at: ${friendlyTools(item.toolsUsed)}</div>`:null}${item.role==='ASSISTANT'&&item.actions?.length?html`<div class="row" style=${{marginTop:10,flexWrap:'wrap'}}>${item.actions.map((action,actionIndex)=>{const key=`${currentId}:${index}:${actionIndex}:${action.type}`;const confirmed=confirmAction===key;return html`<button key=${key} class="btn s" onClick=${()=>runAction(action,key)}>${confirmed?'Confirm: ':''}${action.label}</button>`})}</div>`:null}</div>`):html`<div class="mu" style=${{padding:'26px 8px'}}>Ask about your career, or choose a prompt below.</div>`}</div>
       ${s.notice?html`<div role="status" aria-live="polite" style=${{marginTop:10,color:'#9a3b1a',fontSize:13,overflowWrap:'anywhere'}}>${s.notice}</div>`:null}
       ${!messages.length?html`<div class="row" style=${{margin:'12px 0',flexWrap:'wrap'}}>${ASSISTANT_PROMPTS.map(prompt=>html`<button key=${prompt} class="chip fl" disabled=${pendingAny} onClick=${()=>send(prompt)}>${prompt}</button>`)}</div>`:null}
       <div class="row" style=${{alignItems:'end',flexWrap:'nowrap',marginTop:10}}><textarea aria-label="Message" value=${s.draft} maxLength="2000" disabled=${pendingAny} placeholder="Ask anything about your career" onInput=${event=>store.setDraft(event.target.value)} onKeyDown=${onKeyDown} style=${{flex:1,minWidth:0,minHeight:70,resize:'vertical'}}/><button class="btn p" disabled=${pendingAny||!s.draft.trim()} onClick=${()=>send(s.draft)}>Send</button></div><div class="mu sm" style=${{textAlign:'right',marginTop:4}}>${s.draft.length}/2000</div>

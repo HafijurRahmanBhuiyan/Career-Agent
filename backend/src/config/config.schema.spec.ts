@@ -94,6 +94,8 @@ describe('loadConfig', () => {
       assistantHistoryMessages: 8,
       assistantToolOutputChars: 4_000,
       taskQueuePrefix: 'career-agent',
+      assistantStreamIdleMs: 30_000,
+      assistantStreamHeartbeatMs: 15_000,
     });
   });
 
@@ -144,6 +146,25 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_HISTORY_MESSAGES: '21' })).toThrow(
       /ASSISTANT_HISTORY_MESSAGES/,
     );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_STREAM_IDLE_MS: '4999' })).toThrow(
+      /ASSISTANT_STREAM_IDLE_MS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_STREAM_IDLE_MS: '120001' })).toThrow(
+      /ASSISTANT_STREAM_IDLE_MS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_STREAM_HEARTBEAT_MS: '4999' })).toThrow(
+      /ASSISTANT_STREAM_HEARTBEAT_MS/,
+    );
+    expect(() => loadConfig({ ...LOCAL_ENV, ASSISTANT_STREAM_HEARTBEAT_MS: '120001' })).toThrow(
+      /ASSISTANT_STREAM_HEARTBEAT_MS/,
+    );
+    expect(
+      loadConfig({
+        ...LOCAL_ENV,
+        ASSISTANT_STREAM_IDLE_MS: '5000',
+        ASSISTANT_STREAM_HEARTBEAT_MS: '5000',
+      }),
+    ).toMatchObject({ assistantStreamIdleMs: 5000, assistantStreamHeartbeatMs: 5000 });
   });
 
   it('requires the maximum account budget to be at least the default budget', () => {

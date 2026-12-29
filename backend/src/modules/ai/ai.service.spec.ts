@@ -20,7 +20,12 @@ function makeService(
     generate?: (
       id: string,
       signal?: AbortSignal,
-      input?: { reasoningEffort?: 'low' | 'default' },
+      input?: {
+        reasoningEffort?: 'low' | 'default';
+        jsonMode?: boolean;
+        onDelta?: (text: string) => void;
+        idleTimeoutMs?: number;
+      },
     ) => Promise<{
       text: string;
       inputTokens?: number;
@@ -453,6 +458,62 @@ describe('AiService', () => {
       3600,
     );
     expect(factory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('streams deltas and writes one usage row with estimated tokens when the stream omits usage', async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const { service, usageRows } = makeService({
+      generate: (_id, _signal, request) => {
+        requests.push(request as unknown as Record<string, unknown>);
+        request?.onDelta?.('Hello ');
+        request?.onDelta?.('world');
+        return Promise.resolve({ text: 'Hello world' });
+      },
+    });
+    const deltas: string[] = [];
+    const result = await service.generate(userId, {
+      ...input,
+      feature: 'assistant',
+      onDelta: (text) => deltas.push(text),
+      streamIdleTimeoutMs: 8_000,
+    });
+    expect(result.text).toBe('Hello world');
+    expect(deltas).toEqual(['Hello ', 'world']);
+    expect(requests[0]).toMatchObject({ idleTimeoutMs: 10_000 });
+    expect(usageRows).toHaveLength(1);
+    expect(usageRows[0]).toMatchObject({
+      inputTokens: 2,
+      outputTokens: 3,
+      tokensEstimated: true,
+      success: true,
+    });
+  });
+
+  it('calls onReset before a json mode 400 retry and only after emitted text', async () => {
+    const resets: string[] = [];
+    const deltas: string[] = [];
+    let calls = 0;
+    const { service } = makeService({
+      generate: (_id, _signal, request) => {
+        calls += 1;
+        if (calls === 1) {
+          request?.onDelta?.('partial');
+          return Promise.reject(new AiProviderError('BAD_REQUEST', undefined, { httpStatus: 400 }));
+        }
+        request?.onDelta?.('final');
+        return Promise.resolve({ text: 'final', inputTokens: 1, outputTokens: 1 });
+      },
+    });
+    await service.generate(userId, {
+      ...input,
+      feature: 'assistant',
+      jsonMode: true,
+      onDelta: (text) => deltas.push(text),
+      onReset: () => resets.push('reset'),
+    });
+    expect(calls).toBe(2);
+    expect(deltas).toEqual(['partial', 'final']);
+    expect(resets).toEqual(['reset']);
   });
 
   it('skips json mode when redis remembers it is unsupported', async () => {

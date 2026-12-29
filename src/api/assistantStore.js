@@ -1,11 +1,14 @@
-import { assistantErrorText, deleteConversation, getAssistantSettings, getConversation, getConversations, saveAssistantSettings, sendAssistantMessage } from './assistant.js';
+import { assistantErrorText, deleteConversation, getAssistantSettings, getConversation, getConversations, saveAssistantSettings, sendAssistantMessageStream } from './assistant.js';
 
 const CURRENT_KEY = 'assistant.currentConversationId';
+const RECONNECT_WAIT_MS = 3000;
+const RECONNECT_NOTICE = 'Connection lost. Checking whether the answer was saved…';
 const EMPTY = { conversations: [], currentId: '', messages: {}, pending: null, draft: '', notice: '', goal: '', loaded: false, loadingMessages: false, savingGoal: false, confirmDelete: '' };
 
 let state = { ...EMPTY };
 const listeners = new Set();
 let initPromise = null;
+let nextPendingId = 1;
 
 function emit() { for (const listener of listeners) listener(); }
 function setState(patch) { state = { ...state, ...patch }; emit(); }
@@ -132,6 +135,73 @@ export async function remove(id) {
   }
 }
 
+async function finishSend(result, turn) {
+  const { startedOnNewChat, baseMessages, pending } = turn;
+  const savedId = result.conversation.id;
+  const savedMessages = [
+    ...(state.messages[savedId] || (startedOnNewChat ? [] : baseMessages)),
+    { role: 'USER', content: result.userMessage.content, toolsUsed: [], actions: [] },
+    { role: 'ASSISTANT', content: result.assistantMessage.content, toolsUsed: result.assistantMessage.toolsUsed || [], actions: result.assistantMessage.actions || [] },
+  ];
+  // Deduplicate the optimistic user message when we appended it to an existing conversation.
+  const deduped = [];
+  for (const item of savedMessages) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.role === 'USER' && item.role === 'USER' && prev.content === item.content) {
+      deduped[deduped.length - 1] = item;
+      continue;
+    }
+    deduped.push(item);
+  }
+  let conversations = state.conversations;
+  try { conversations = (await getConversations()).items || conversations; }
+  catch { conversations = upsertConversation(state.conversations, { id: savedId, title: result.conversation.title, createdAt: result.conversation.createdAt, updatedAt: result.conversation.updatedAt }); }
+
+  const messages = { ...state.messages, [savedId]: deduped };
+  const stillOnNewChat = startedOnNewChat && state.currentId === '' && state.pending?.id === pending.id;
+  if (stillOnNewChat) writeCurrentId(savedId);
+  const patch = { conversations, messages, pending: null };
+  if (stillOnNewChat) patch.currentId = savedId;
+  // if user switched away from the new chat, keep their currentId/messages view untouched.
+  setState(patch);
+  return result;
+}
+
+async function recoverStream(turn) {
+  const { content, conversationId, startedOnNewChat, optimistic, baseMessages, pending } = turn;
+  setState({ pending: { ...pending, status: 'reconnecting', text: '' }, notice: RECONNECT_NOTICE });
+  await new Promise((resolve) => setTimeout(resolve, RECONNECT_WAIT_MS));
+  let conversations = state.conversations;
+  try { conversations = (await getConversations()).items || conversations; } catch { /* keep cached list */ }
+  const knownIds = new Set(state.conversations.map((item) => item.id));
+  const targetId = conversationId || conversations.find((item) => !knownIds.has(item.id))?.id || conversations.find((item) => item.title === content.slice(0, 60))?.id || '';
+  let detail = null;
+  if (targetId) {
+    try { detail = await getConversation(targetId); } catch { detail = null; }
+  }
+  const savedMessages = detail?.messages || [];
+  const priorCount = conversationId ? baseMessages.length + 1 : 0;
+  const saved = Boolean(detail && savedMessages.length > priorCount && savedMessages[savedMessages.length - 1]?.role === 'ASSISTANT');
+  const patch = { conversations, pending: null };
+  if (saved) {
+    patch.messages = { ...state.messages, [targetId]: normalizeMessages(savedMessages) };
+    patch.notice = '';
+    if (startedOnNewChat && state.currentId === '' && state.pending?.id === pending.id) {
+      patch.currentId = targetId;
+      writeCurrentId(targetId);
+    }
+    setState(patch);
+    return { recovered: true };
+  }
+  const messages = { ...state.messages };
+  if (conversationId) messages[conversationId] = (messages[conversationId] || []).filter((item) => item !== optimistic);
+  patch.messages = messages;
+  patch.notice = 'Connection lost. Could not confirm whether the answer was saved.';
+  patch.draft = state.draft || (targetId ? content : '');
+  setState(patch);
+  return { recovered: false };
+}
+
 export async function send(text) {
   const content = String(text ?? state.draft).trim();
   if (!content || state.pending || content.length > 2000) return null;
@@ -141,55 +211,41 @@ export async function send(text) {
   const baseMessages = conversationId ? (state.messages[conversationId] || []) : [];
   const messages = { ...state.messages };
   if (conversationId) messages[conversationId] = [...baseMessages, optimistic];
-  setState({
-    pending: { conversationId: conversationId || null, userText: content, startedAt: Date.now(), startedOnNewChat },
-    draft: '',
-    notice: '',
-    messages,
-  });
+  const pending = { id: nextPendingId++, conversationId: conversationId || null, userText: content, startedAt: Date.now(), startedOnNewChat, status: 'thinking', text: '', tools: [] };
+  setState({ pending, draft: '', notice: '', messages });
+
+  const handlers = {
+    onStatus: (status, tools) => {
+      if (state.pending?.id !== pending.id) return;
+      setState({ pending: { ...state.pending, status: status || '', ...(Array.isArray(tools) ? { tools } : {}) } });
+    },
+    onDelta: (delta) => {
+      if (state.pending?.id !== pending.id || !delta) return;
+      setState({ pending: { ...state.pending, text: state.pending.text + delta } });
+    },
+    onReset: () => {
+      if (state.pending?.id !== pending.id) return;
+      setState({ pending: { ...state.pending, text: '', tools: [] } });
+    },
+  };
+  const turn = { content, conversationId, startedOnNewChat, optimistic, baseMessages, pending };
 
   try {
-    const result = await sendAssistantMessage(content, conversationId);
-    const savedId = result.conversation.id;
-    const savedMessages = [
-      ...(state.messages[savedId] || (startedOnNewChat ? [] : baseMessages)),
-      { role: 'USER', content: result.userMessage.content, toolsUsed: [], actions: [] },
-      { role: 'ASSISTANT', content: result.assistantMessage.content, toolsUsed: result.assistantMessage.toolsUsed || [], actions: result.assistantMessage.actions || [] },
-    ];
-    // Deduplicate the optimistic user message when we appended it to an existing conversation.
-    const deduped = [];
-    for (const item of savedMessages) {
-      const prev = deduped[deduped.length - 1];
-      if (prev && prev.role === 'USER' && item.role === 'USER' && prev.content === item.content) {
-        deduped[deduped.length - 1] = item;
-        continue;
-      }
-      deduped.push(item);
-    }
-    let conversations = state.conversations;
-    try { conversations = (await getConversations()).items || conversations; }
-    catch { conversations = upsertConversation(state.conversations, { id: savedId, title: result.conversation.title, createdAt: result.conversation.createdAt, updatedAt: result.conversation.updatedAt }); }
-
-    const messages = { ...state.messages, [savedId]: deduped };
-    const stillOnNewChat = startedOnNewChat && state.currentId === '' && state.pending?.userText === content;
-    if (stillOnNewChat) writeCurrentId(savedId);
-    const patch = { conversations, messages, pending: null };
-    if (stillOnNewChat) patch.currentId = savedId;
-    // if user switched away from the new chat, keep their currentId/messages view untouched.
-    setState(patch);
-    return result;
+    const result = await sendAssistantMessageStream(content, conversationId, handlers);
+    return await finishSend(result, turn);
   } catch (error) {
+    if (error?.streamDisconnected === true) return recoverStream(turn);
     const message = assistantErrorText(error);
-    const messages = { ...state.messages };
+    const nextMessages = { ...state.messages };
     if (conversationId) {
-      messages[conversationId] = (messages[conversationId] || []).filter((item) => item !== optimistic);
+      nextMessages[conversationId] = (nextMessages[conversationId] || []).filter((item) => item !== optimistic);
     }
     // For a new chat, no optimistic message was stored in messages[''].
     setState({
       pending: null,
       draft: state.draft || content,
       notice: message,
-      messages,
+      messages: nextMessages,
     });
     throw error;
   }
@@ -199,14 +255,19 @@ export function getCurrentMessages() {
   const { currentId, messages, pending } = state;
   const base = currentId ? (messages[currentId] || []) : [];
   if (!pending) return base;
+  let items;
   if (pending.conversationId && pending.conversationId === currentId) {
     const hasOptimistic = base.some((item) => item.role === 'USER' && item.content === pending.userText);
-    return hasOptimistic ? base : [...base, { role: 'USER', content: pending.userText, toolsUsed: [], actions: [] }];
+    items = hasOptimistic ? base : [...base, { role: 'USER', content: pending.userText, toolsUsed: [], actions: [] }];
+  } else if (!pending.conversationId && !currentId && pending.startedOnNewChat) {
+    items = [{ role: 'USER', content: pending.userText, toolsUsed: [], actions: [] }];
+  } else {
+    return base;
   }
-  if (!pending.conversationId && !currentId && pending.startedOnNewChat) {
-    return [{ role: 'USER', content: pending.userText, toolsUsed: [], actions: [] }];
+  if (pending.status || pending.text) {
+    items = [...items, { role: 'ASSISTANT', content: pending.text || '', toolsUsed: pending.tools || [], actions: [], streaming: true, status: pending.status || '' }];
   }
-  return base;
+  return items;
 }
 
 export function isPendingForCurrentChat() {

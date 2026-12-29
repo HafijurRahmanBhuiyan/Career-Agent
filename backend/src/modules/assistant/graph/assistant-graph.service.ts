@@ -15,6 +15,13 @@ import {
   type AgentReplyReason,
   type AssistantAction,
 } from './protocol';
+import { AnswerTextExtractor, StreamingAnswerSanitizer } from './answer-stream';
+
+export interface AssistantStreamCallbacks {
+  onStatus?: (status: 'thinking' | 'writing' | 'tools', tools?: string[]) => void;
+  onDelta?: (text: string) => void;
+  onReset?: () => void;
+}
 
 type HistoryItem = { role: 'USER' | 'ASSISTANT'; content: string };
 type Scratch = { tool: string; result: unknown };
@@ -33,6 +40,9 @@ type Payload = {
   pendingCalls: PendingCall[];
   done: boolean;
   deadlineAt: number;
+  stream?: AssistantStreamCallbacks;
+  extractor?: AnswerTextExtractor;
+  sanitizer?: StreamingAnswerSanitizer;
 };
 const GraphState = Annotation.Root({
   payload: Annotation<Payload>({
@@ -69,6 +79,10 @@ type InvalidReplyLog = {
   model?: string;
 };
 
+function allowedUrlsFor(scratch: Scratch[]): Set<string> {
+  return new Set(JSON.stringify(scratch).match(/https?:\/\/[^\s<>"')\]]+/g) ?? []);
+}
+
 function redactDebugReply(text: string): string {
   return text
     .slice(0, 300)
@@ -87,7 +101,12 @@ export class AssistantGraphService {
     private readonly prisma: PrismaService,
   ) {}
 
-  async run(userId: string, input: string, history: HistoryItem[]) {
+  async run(
+    userId: string,
+    input: string,
+    history: HistoryItem[],
+    stream?: AssistantStreamCallbacks,
+  ) {
     const graph = new StateGraph(GraphState)
       .addNode('agent', async ({ payload }) => this.agent(payload))
       .addNode('tools', async ({ payload }) => this.executeTools(payload))
@@ -102,6 +121,28 @@ export class AssistantGraphService {
       .addEdge('tools', 'agent')
       .addEdge('finalize', END)
       .compile();
+    let streamParts:
+      { extractor: AnswerTextExtractor; sanitizer: StreamingAnswerSanitizer } | undefined;
+    if (stream) {
+      let writingNotified = false;
+      const sanitizer = new StreamingAnswerSanitizer(new Set(), (text) => {
+        if (!text) return;
+        if (!writingNotified) {
+          writingNotified = true;
+          stream.onStatus?.('writing');
+        }
+        stream.onDelta?.(text);
+      });
+      const extractor = new AnswerTextExtractor({
+        onDelta: (text) => sanitizer.push(text),
+        onReset: () => {
+          writingNotified = false;
+          sanitizer.reset();
+          stream.onReset?.();
+        },
+      });
+      streamParts = { extractor, sanitizer };
+    }
     const initial: Payload = {
       userId,
       input,
@@ -116,12 +157,16 @@ export class AssistantGraphService {
       pendingCalls: [],
       done: false,
       deadlineAt: Date.now() + this.config.assistantTotalTimeoutMs,
+      ...(stream ? { stream } : {}),
+      ...(streamParts
+        ? { extractor: streamParts.extractor, sanitizer: streamParts.sanitizer }
+        : {}),
     };
     const output = await graph.invoke(
       { payload: initial },
       { recursionLimit: this.config.assistantMaxSteps * 3 + 8 },
     );
-    return {
+    const result = {
       answer:
         output.payload.answer || 'I could not form a useful answer from the available information.',
       actions: output.payload.actions,
@@ -129,6 +174,12 @@ export class AssistantGraphService {
       steps: output.payload.steps,
       toolCalls: output.payload.toolCalls,
     };
+    if (streamParts) {
+      // Fenced replies and canned final answers emit only once the final answer is known.
+      streamParts.extractor.finish(result.answer);
+      streamParts.sanitizer.finish();
+    }
+    return result;
   }
 
   private async agent(state: Payload): Promise<{ payload: Payload }> {
@@ -169,6 +220,8 @@ export class AssistantGraphService {
           ApiErrorCode.AI_UNAVAILABLE,
           'Assistant request timed out',
         );
+      state.stream?.onStatus?.('thinking');
+      state.sanitizer?.setAllowedUrls(allowedUrlsFor(state.scratch));
       const response = await this.ai.generate(state.userId, {
         feature: 'assistant',
         messages,
@@ -179,6 +232,13 @@ export class AssistantGraphService {
         requestId,
         timeoutMs: Math.min(this.config.aiBatchRequestTimeoutMs, remainingMs),
         totalTimeoutMs: Math.min(this.config.aiBatchTotalTimeoutMs, remainingMs),
+        ...(state.stream?.onDelta
+          ? {
+              onDelta: (text) => state.extractor?.push(text),
+              onReset: () => state.extractor?.resetForRetry(),
+              streamIdleTimeoutMs: this.config.assistantStreamIdleMs,
+            }
+          : {}),
       });
       const parsed = parseAgentReplyDetailed(response.text);
       if (!parsed.ok) {
@@ -203,19 +263,17 @@ export class AssistantGraphService {
           this.logger.warn(`DEV ONLY assistant invalid reply ${redactDebugReply(response.text)}`);
         }
         if (proseFinal) {
-          const allowedUrls = new Set(
-            JSON.stringify(state.scratch).match(/https?:\/\/[^\s<>"')\]]+/g) ?? [],
-          );
           return {
             payload: {
               ...state,
               steps: state.steps + 1,
-              answer: cleanAssistantAnswer(response.text, allowedUrls),
+              answer: cleanAssistantAnswer(response.text, allowedUrlsFor(state.scratch)),
               actions: [],
               done: true,
             },
           };
         }
+        state.extractor?.resetForRetry();
         corrective =
           parsed.reason === 'truncated'
             ? 'Your previous reply was cut off. Reply again with a shorter answer as one complete JSON object'
@@ -227,8 +285,13 @@ export class AssistantGraphService {
         reply.type === 'tools' &&
         state.steps + 1 < this.config.assistantMaxSteps &&
         state.toolCalls < this.config.assistantMaxToolCalls
-      )
+      ) {
+        state.stream?.onStatus?.(
+          'tools',
+          reply.calls.map((call) => call.tool),
+        );
         return { payload: { ...state, steps: state.steps + 1, pendingCalls: reply.calls } };
+      }
       if (reply.type === 'tools') {
         return {
           payload: {
@@ -241,14 +304,11 @@ export class AssistantGraphService {
           },
         };
       }
-      const allowedUrls = new Set(
-        JSON.stringify(state.scratch).match(/https?:\/\/[^\s<>"')\]]+/g) ?? [],
-      );
       return {
         payload: {
           ...state,
           steps: state.steps + 1,
-          answer: cleanAssistantAnswer(reply.answer, allowedUrls),
+          answer: cleanAssistantAnswer(reply.answer, allowedUrlsFor(state.scratch)),
           actions: await this.validateActions(state.userId, reply.actions, new Map(state.seenJobs)),
           done: true,
         },

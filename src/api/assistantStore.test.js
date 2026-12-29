@@ -30,6 +30,7 @@ describe('assistantStore', () => {
       getConversations: vi.fn().mockResolvedValue({ items: [], max: 50 }),
       getConversation: vi.fn().mockResolvedValue({ conversation: null, messages: [] }),
       sendAssistantMessage: vi.fn(),
+      sendAssistantMessageStream: vi.fn((message, conversationId) => api.sendAssistantMessage(message, conversationId)),
       deleteConversation: vi.fn().mockResolvedValue({}),
       getAssistantSettings: vi.fn().mockResolvedValue({ careerGoal: null }),
       saveAssistantSettings: vi.fn().mockResolvedValue({ careerGoal: 'saved' }),
@@ -249,5 +250,95 @@ describe('assistantStore', () => {
     expect(localValues).not.toContain('SECRET_MESSAGE_TEXT');
     expect(localValues).not.toContain('SECRET_ANSWER');
     expect([...sessionStorage._map.keys()]).toEqual(['assistant.currentConversationId']);
+  });
+
+  it('streams status and deltas, clears on reset, and saves the final answer once', async () => {
+    let pending;
+    api.getConversations.mockResolvedValue({ items: [{ id: 'a', title: 'A' }], max: 50 });
+    api.getConversation.mockResolvedValue({ conversation: { id: 'a' }, messages: [{ role: 'USER', content: 'old' }] });
+    await store.init();
+    api.sendAssistantMessageStream.mockImplementation((message, id, handlers) => new Promise((resolve, reject) => {
+      pending = { resolve, reject, handlers };
+    }));
+    const sendPromise = store.send('stream please');
+    pending.handlers.onStatus('thinking');
+    expect(store.getState().pending.status).toBe('thinking');
+    expect(store.getCurrentMessages().at(-1)).toMatchObject({ role: 'ASSISTANT', streaming: true, content: '' });
+    pending.handlers.onStatus('tools', ['get_profile']);
+    expect(store.getState().pending.tools).toEqual(['get_profile']);
+    expect(store.getCurrentMessages().at(-1).toolsUsed).toEqual(['get_profile']);
+    pending.handlers.onDelta('Draft ');
+    pending.handlers.onDelta('answer');
+    expect(store.getState().pending.text).toBe('Draft answer');
+    expect(store.getCurrentMessages().at(-1).content).toBe('Draft answer');
+    pending.handlers.onReset();
+    expect(store.getState().pending.text).toBe('');
+    pending.handlers.onDelta('Final answer.');
+    pending.resolve({
+      conversation: { id: 'a', title: 'A', updatedAt: 't2' },
+      userMessage: { content: 'stream please' },
+      assistantMessage: { content: 'Final answer.', toolsUsed: [], actions: [] },
+    });
+    await sendPromise;
+    expect(store.getState().pending).toBeNull();
+    expect(store.getState().messages.a.map((m) => m.content)).toEqual(['old', 'stream please', 'Final answer.']);
+    expect([...sessionStorage._map.keys()]).toEqual(['assistant.currentConversationId']);
+    expect([...sessionStorage._map.values()].join('')).not.toContain('Final answer');
+    expect([...localStorage._map.values()].join('')).not.toContain('stream please');
+  });
+
+  it('waits 3s and reloads the conversation once to recover a saved answer after disconnect', async () => {
+    let pending;
+    api.getConversations.mockResolvedValue({ items: [{ id: 'a', title: 'A' }], max: 50 });
+    api.getConversation.mockResolvedValue({ conversation: { id: 'a' }, messages: [{ role: 'USER', content: 'old' }] });
+    await store.init();
+    api.sendAssistantMessageStream.mockImplementation(() => new Promise((resolve, reject) => {
+      pending = { resolve, reject };
+    }));
+    vi.useFakeTimers();
+    try {
+      const sendPromise = store.send('did it save?');
+      pending.reject({ streamDisconnected: true, code: 'NETWORK_ERROR', statusCode: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().notice).toBe('Connection lost. Checking whether the answer was saved…');
+      expect(store.getState().pending.status).toBe('reconnecting');
+      api.getConversation.mockClear();
+      api.getConversation.mockResolvedValue({
+        conversation: { id: 'a' },
+        messages: [
+          { role: 'USER', content: 'old' },
+          { role: 'USER', content: 'did it save?' },
+          { role: 'ASSISTANT', content: 'Saved answer.' },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      await sendPromise;
+      expect(api.getConversation).toHaveBeenCalledTimes(1);
+      expect(api.getConversation).toHaveBeenCalledWith('a');
+      expect(store.getState().pending).toBeNull();
+      expect(store.getState().notice).toBe('');
+      expect(store.getState().messages.a.map((m) => m.content)).toEqual(['old', 'did it save?', 'Saved answer.']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores the draft when disconnect recovery finds no saved answer', async () => {
+    api.getConversations.mockResolvedValue({ items: [{ id: 'a', title: 'A' }], max: 50 });
+    api.getConversation.mockResolvedValue({ conversation: { id: 'a' }, messages: [{ role: 'USER', content: 'old' }] });
+    await store.init();
+    api.sendAssistantMessageStream.mockRejectedValue({ streamDisconnected: true, code: 'NETWORK_ERROR', statusCode: 0 });
+    vi.useFakeTimers();
+    try {
+      const sendPromise = store.send('unsaved question');
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(sendPromise).resolves.toMatchObject({ recovered: false });
+      expect(store.getState().notice).toMatch(/Could not confirm/);
+      expect(store.getState().pending).toBeNull();
+      expect(store.getState().draft).toBe('unsaved question');
+      expect(store.getState().messages.a.map((m) => m.content)).toEqual(['old']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

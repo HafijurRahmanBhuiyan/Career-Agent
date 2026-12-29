@@ -26,6 +26,9 @@ export interface AiGenerateInput {
   reasoningEffort?: 'low' | 'default';
   jsonMode?: boolean;
   requestId?: string | null;
+  onDelta?: (text: string) => void;
+  onReset?: () => void;
+  streamIdleTimeoutMs?: number;
 }
 
 export interface AiGenerateResult extends LlmGenerateResult {
@@ -199,8 +202,27 @@ export class AiService {
         });
         const jsonMode =
           input.jsonMode === true && !(await this.jsonModeUnsupported(candidate.id, model));
-        const run = (useJsonMode: boolean) =>
-          withAbort(
+        let sawDelta = false;
+        const idleMs = Math.max(5000, Math.min(120000, input.streamIdleTimeoutMs ?? 30000));
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const resetIdle = () => {
+          if (!input.onDelta) return;
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            attemptController.abort(new DOMException('Timed out', 'TimeoutError'));
+          }, idleMs);
+        };
+        const wrappedOnDelta = input.onDelta
+          ? (text: string) => {
+              sawDelta = true;
+              resetIdle();
+              input.onDelta?.(text);
+            }
+          : undefined;
+        if (wrappedOnDelta) resetIdle();
+        const run = (useJsonMode: boolean) => {
+          sawDelta = false;
+          return withAbort(
             provider.generate({
               messages: input.messages,
               model,
@@ -211,9 +233,11 @@ export class AiService {
                 : { reasoningEffort: input.reasoningEffort }),
               ...(useJsonMode ? { jsonMode: true } : {}),
               signal,
+              ...(wrappedOnDelta ? { onDelta: wrappedOnDelta, idleTimeoutMs: idleMs + 2_000 } : {}),
             }),
             signal,
           );
+        };
         let result: LlmGenerateResult;
         try {
           result = await run(jsonMode);
@@ -224,11 +248,15 @@ export class AiService {
             error.code === 'BAD_REQUEST' &&
             error.httpStatus === 400
           ) {
+            if (sawDelta) input.onReset?.();
             await this.rememberJsonModeUnsupported(candidate.id, model);
             result = await run(false);
           } else {
+            if (sawDelta) input.onReset?.();
             throw error;
           }
+        } finally {
+          if (idleTimer) clearTimeout(idleTimer);
         }
         await this.storeRateSnapshot(candidate.id, rateSnapshot);
         this.circuit.success(candidate.id);

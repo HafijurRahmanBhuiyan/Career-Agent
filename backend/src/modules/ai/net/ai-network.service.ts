@@ -228,18 +228,23 @@ export class AiNetworkService {
     return { baseUrl, hostname, address: selected.address, family: selected.family };
   }
 
-  async fetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
+  async fetch(
+    input: string | URL | Request,
+    init: RequestInit = {},
+    options: { streamResponse?: boolean } = {},
+  ): Promise<Response> {
     const requestUrl = new URL(
       typeof input === 'string' || input instanceof URL ? input : input.url,
     );
     const validated = await this.validateBaseUrl(requestUrl.origin);
-    return this.fetchPinned(requestUrl, init, validated);
+    return this.fetchPinned(requestUrl, init, validated, options);
   }
 
   private async fetchPinned(
     url: URL,
     init: RequestInit,
     validated: ValidatedBaseUrl,
+    options: { streamResponse?: boolean },
   ): Promise<Response> {
     if (
       url.protocol !== validated.baseUrl.protocol ||
@@ -262,6 +267,37 @@ export class AiNetworkService {
       if (response.status >= 300 && response.status < 400) throw new AiProviderError('BLOCKED_URL');
       const declaredLength = Number(response.headers.get('content-length') ?? 0);
       if (declaredLength > MAX_PROVIDER_RESPONSE_BYTES) throw new AiProviderError('PROVIDER_ERROR');
+      const headers = Object.fromEntries(response.headers.entries());
+      if (options.streamResponse && response.body) {
+        const upstreamReader = (response as unknown as Response).body?.getReader();
+        if (upstreamReader) {
+          let size = 0;
+          const stream = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              const { done, value } = await upstreamReader.read();
+              if (done) {
+                controller.close();
+                return;
+              }
+              size += value.byteLength;
+              if (size > MAX_PROVIDER_RESPONSE_BYTES) {
+                await upstreamReader.cancel();
+                controller.error(new AiProviderError('PROVIDER_ERROR'));
+                return;
+              }
+              controller.enqueue(value);
+            },
+            async cancel(reason) {
+              await upstreamReader.cancel(reason);
+            },
+          });
+          return new Response(stream, {
+            status: response.status,
+            statusText: response.statusText,
+            headers,
+          });
+        }
+      }
       const reader = (response as unknown as Response).body?.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -284,7 +320,7 @@ export class AiNetworkService {
       return new Response(body, {
         status: response.status,
         statusText: response.statusText,
-        headers: Object.fromEntries(response.headers.entries()),
+        headers,
       });
     } catch (error) {
       if (error instanceof AiProviderError) throw error;

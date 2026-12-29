@@ -17,6 +17,8 @@ export interface LlmGenerateInput {
   reasoningEffort?: 'low' | 'default';
   jsonMode?: boolean;
   signal: AbortSignal;
+  onDelta?: (text: string) => void;
+  idleTimeoutMs?: number;
 }
 
 export interface LlmGenerateResult {
@@ -33,9 +35,13 @@ export interface LlmProvider {
 export type RateLimitSink = (headers: Headers) => void;
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-function observedFetch(network: AiNetworkService, sink?: RateLimitSink): FetchLike {
+function observedFetch(
+  network: AiNetworkService,
+  sink?: RateLimitSink,
+  streamResponse = false,
+): FetchLike {
   return async (input, init) => {
-    const response = await network.fetch(input, init);
+    const response = await network.fetch(input, init, { streamResponse });
     sink?.(response.headers);
     return response;
   };
@@ -126,6 +132,96 @@ function supportsOpenAiJsonMode(baseUrl: string, model: string): boolean {
   }
 }
 
+// Verified 2026-12-27 from official docs: OpenAI, Groq and Mistral accept
+// stream_options.include_usage; Cerebras does not document it and OpenRouter
+// documents it as deprecated/no-op on chat completions. When usage is absent,
+// AiService falls back to token estimates.
+function supportsOpenAiStreamUsage(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'api.openai.com' || host === 'api.groq.com' || host === 'api.mistral.ai';
+  } catch {
+    return false;
+  }
+}
+
+function isCerebrasHost(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === 'api.cerebras.ai';
+  } catch {
+    return false;
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function parseSseJsonObject(data: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  return asObject(parsed);
+}
+
+async function readSseText(
+  response: Response,
+  onEvent: (data: string) => void,
+  signal: AbortSignal,
+  idleTimeoutMs: number,
+): Promise<void> {
+  if (!response.body) throw new AiProviderError('UNKNOWN');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      try {
+        void reader.cancel();
+      } catch {
+        /* ignore */
+      }
+    }, idleTimeoutMs);
+  };
+  resetIdle();
+  try {
+    while (true) {
+      if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      const { value, done } = await reader.read();
+      if (done) break;
+      resetIdle();
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      let sep = buffer.indexOf('\n\n');
+      while (sep !== -1) {
+        const raw = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        const dataLines = raw
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).replace(/^ /, ''));
+        if (dataLines.length) onEvent(dataLines.join('\n'));
+        sep = buffer.indexOf('\n\n');
+      }
+    }
+    // flush tail
+    if (buffer.trim()) {
+      const dataLines = buffer
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''));
+      if (dataLines.length) onEvent(dataLines.join('\n'));
+    }
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+  }
+}
+
 class OpenAICompatibleProvider implements LlmProvider {
   constructor(
     private readonly apiKey: string,
@@ -137,6 +233,7 @@ class OpenAICompatibleProvider implements LlmProvider {
   ) {}
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    if (input.onDelta) return this.generateStreaming(input);
     const modelKwargs: Record<string, unknown> = {};
     if (
       this.isGroqHost &&
@@ -169,6 +266,94 @@ class OpenAICompatibleProvider implements LlmProvider {
         : {}),
     };
   }
+
+  private async generateStreaming(input: LlmGenerateInput): Promise<LlmGenerateResult> {
+    const body: Record<string, unknown> = {
+      model: input.model,
+      messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: input.temperature ?? this.defaultTemperature ?? 0,
+      stream: true,
+      ...(input.maxTokens === undefined ? {} : { max_tokens: input.maxTokens }),
+    };
+    if (
+      this.isGroqHost &&
+      input.reasoningEffort === 'low' &&
+      GROQ_GPT_OSS_LOW_REASONING_MODELS.includes(input.model)
+    ) {
+      body.reasoning_effort = 'low';
+    }
+    // Cerebras documents json_object as incompatible with streaming.
+    if (
+      input.jsonMode &&
+      supportsOpenAiJsonMode(this.baseUrl, input.model) &&
+      !isCerebrasHost(this.baseUrl)
+    ) {
+      body.response_format = { type: 'json_object' };
+    }
+    if (supportsOpenAiStreamUsage(this.baseUrl)) {
+      body.stream_options = { include_usage: true };
+    }
+    const url = new URL('chat/completions', `${this.baseUrl.replace(/\/$/, '')}/`);
+    const response = await observedFetch(
+      this.network,
+      this.rateLimitSink,
+      true,
+    )(url, {
+      method: 'POST',
+      signal: input.signal,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = undefined;
+      }
+      const code = mapProviderError({ status: response.status, body: payload });
+      throw new AiProviderError(code, undefined, { httpStatus: response.status });
+    }
+    let text = '';
+    let finishReason: string | undefined;
+    let inputTokens: number | undefined;
+    let outputTokens: number | undefined;
+    const idleMs = input.idleTimeoutMs ?? 30_000;
+    await readSseText(
+      response,
+      (data) => {
+        if (!data || data === '[DONE]') return;
+        const parsed = parseSseJsonObject(data);
+        if (!parsed) return;
+        const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+        const choice = asObject(choices[0]);
+        const delta = asObject(choice?.delta)?.content;
+        if (typeof delta === 'string' && delta) {
+          text += delta;
+          input.onDelta?.(delta);
+        }
+        const fr = choice?.finish_reason;
+        if (typeof fr === 'string') finishReason = fr;
+        const usageObj = asObject(parsed.usage);
+        if (usageObj) {
+          if (typeof usageObj.prompt_tokens === 'number') inputTokens = usageObj.prompt_tokens;
+          if (typeof usageObj.completion_tokens === 'number')
+            outputTokens = usageObj.completion_tokens;
+        }
+      },
+      input.signal,
+      idleMs,
+    );
+    return {
+      text,
+      ...(inputTokens !== undefined ? { inputTokens } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(finishReason ? { finishReason } : {}),
+    };
+  }
 }
 
 class AnthropicProvider implements LlmProvider {
@@ -194,13 +379,15 @@ class AnthropicProvider implements LlmProvider {
       },
     });
     const result = await model.invoke(toMessages(input.messages), { signal: input.signal });
-    return {
+    const out = {
       text: resultText(result.content),
       ...usage(result),
       ...(metadataReason(result, 'stop_reason')
         ? { finishReason: metadataReason(result, 'stop_reason') }
         : {}),
     };
+    if (input.onDelta && out.text) input.onDelta(out.text);
+    return out;
   }
 }
 
@@ -214,16 +401,20 @@ class GeminiProvider implements LlmProvider {
 
   async generate(input: LlmGenerateInput): Promise<LlmGenerateResult> {
     const model = normalizeAiModel(input.model);
-    const url = new URL(
-      `models/${encodeURIComponent(model)}:generateContent`,
-      `${this.baseUrl.replace(/\/$/, '')}/`,
-    );
+    const path = input.onDelta
+      ? `models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+      : `models/${encodeURIComponent(model)}:generateContent`;
+    const url = new URL(path, `${this.baseUrl.replace(/\/$/, '')}/`);
     const messages = input.messages.filter((message) => message.role !== 'system');
     const system = input.messages
       .filter((message) => message.role === 'system')
       .map((message) => message.content)
       .join('\n');
-    const response = await observedFetch(this.network, this.rateLimitSink)(url, {
+    const response = await observedFetch(
+      this.network,
+      this.rateLimitSink,
+      Boolean(input.onDelta),
+    )(url, {
       method: 'POST',
       signal: input.signal,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.apiKey },
@@ -266,6 +457,43 @@ class GeminiProvider implements LlmProvider {
         httpStatus: response.status,
         providerStatus,
       });
+    }
+    if (input.onDelta) {
+      let text = '';
+      let finishReason: string | undefined;
+      let inputTokens: number | undefined;
+      let outputTokens: number | undefined;
+      await readSseText(
+        response,
+        (data) => {
+          const frame = parseSseJsonObject(data);
+          if (!frame) return;
+          const candidates = Array.isArray(frame.candidates) ? frame.candidates : [];
+          const candidate = asObject(candidates[0]);
+          const content = asObject(candidate?.content);
+          const parts = Array.isArray(content?.parts) ? content.parts : [];
+          for (const item of parts) {
+            const partText = asObject(item)?.text;
+            if (typeof partText === 'string' && partText) {
+              text += partText;
+              input.onDelta?.(partText);
+            }
+          }
+          if (typeof candidate?.finishReason === 'string') finishReason = candidate.finishReason;
+          const usage = asObject(frame.usageMetadata);
+          if (typeof usage?.promptTokenCount === 'number') inputTokens = usage.promptTokenCount;
+          if (typeof usage?.candidatesTokenCount === 'number')
+            outputTokens = usage.candidatesTokenCount;
+        },
+        input.signal,
+        input.idleTimeoutMs ?? 30_000,
+      );
+      return {
+        text,
+        ...(finishReason ? { finishReason } : {}),
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+      };
     }
     const payload = (await response.json()) as {
       candidates?: Array<{

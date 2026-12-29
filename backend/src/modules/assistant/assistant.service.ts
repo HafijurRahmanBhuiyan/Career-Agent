@@ -7,7 +7,11 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { AppConfigService } from '../../config/app-config.service';
 import { AssistantRole, Prisma } from '../../generated/prisma/client';
-import { AssistantGraphService } from './graph/assistant-graph.service';
+import {
+  AssistantGraphService,
+  type AssistantStreamCallbacks,
+} from './graph/assistant-graph.service';
+import { AiService } from '../ai/ai.service';
 import { stripControlCharacters } from './graph/protocol';
 
 const bad = (status: number, code: ApiErrorCode, message: string) =>
@@ -20,11 +24,20 @@ export class AssistantService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly graph: AssistantGraphService,
+    private readonly ai: AiService,
     private readonly config: AppConfigService,
     private readonly fixedLimiter: FixedWindowLimiter,
   ) {}
 
-  async chat(userId: string, conversationId: string | undefined, rawMessage: string) {
+  /**
+   * Performs every check that must fail as a normal JSON envelope before an SSE
+   * reply starts: rate limits, in-flight lock, conversation ownership, AI config.
+   */
+  async acquireChatTurn(
+    userId: string,
+    conversationId: string | undefined,
+    rawMessage: string,
+  ): Promise<{ message: string; release: () => Promise<void> }> {
     const message = rawMessage.trim();
     this.fixedLimiter.consume(
       `assistant-local:${userId}`,
@@ -48,26 +61,21 @@ export class AssistantService {
     );
     if (acquired !== 'OK')
       throw bad(429, ApiErrorCode.RATE_LIMITED, 'An assistant request is already running');
-    let outcome = 'failure';
-    let steps = 0;
-    let toolCalls = 0;
-    let toolsUsed: string[] = [];
+    const release = async () => {
+      await this.redis.client.eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+        1,
+        lockKey,
+        lockValue,
+      );
+    };
     try {
-      let history: Array<{ role: 'USER' | 'ASSISTANT'; content: string }> = [];
       if (conversationId) {
         const owner = await this.prisma.assistantConversation.findFirst({
           where: { id: conversationId, userId },
           select: { id: true },
         });
         if (!owner) throw bad(404, ApiErrorCode.NOT_FOUND, 'Conversation not found');
-        history = await this.prisma.assistantMessage
-          .findMany({
-            where: { conversationId, userId },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            take: 20,
-            select: { role: true, content: true },
-          })
-          .then((rows) => rows.reverse());
         const count = await this.prisma.assistantMessage.count({
           where: { conversationId, userId },
         });
@@ -80,7 +88,61 @@ export class AssistantService {
       } else if ((await this.prisma.assistantConversation.count({ where: { userId } })) >= 50) {
         throw bad(422, ApiErrorCode.LIMIT_REACHED, 'You have reached the 50 conversation limit');
       }
-      const output = await this.graph.run(userId, message, history);
+      if (!(await this.ai.hasUsableProvider(userId))) {
+        throw bad(422, ApiErrorCode.AI_NOT_CONFIGURED, 'Configure an AI provider first');
+      }
+      return { message, release };
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+
+  async chat(userId: string, conversationId: string | undefined, rawMessage: string) {
+    const { message, release } = await this.acquireChatTurn(userId, conversationId, rawMessage);
+    try {
+      return await this.executeChatTurn(userId, conversationId, message);
+    } finally {
+      await release();
+    }
+  }
+
+  async chatStream(
+    userId: string,
+    conversationId: string | undefined,
+    message: string,
+    stream: AssistantStreamCallbacks,
+    requestId: string,
+    logExtra: () => Record<string, unknown>,
+  ) {
+    return this.executeChatTurn(userId, conversationId, message, stream, requestId, logExtra);
+  }
+
+  private async executeChatTurn(
+    userId: string,
+    conversationId: string | undefined,
+    message: string,
+    stream?: AssistantStreamCallbacks,
+    requestId: string = randomUUID(),
+    logExtra?: () => Record<string, unknown>,
+  ) {
+    let outcome = 'failure';
+    let steps = 0;
+    let toolCalls = 0;
+    let toolsUsed: string[] = [];
+    try {
+      let history: Array<{ role: 'USER' | 'ASSISTANT'; content: string }> = [];
+      if (conversationId) {
+        history = await this.prisma.assistantMessage
+          .findMany({
+            where: { conversationId, userId },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 20,
+            select: { role: true, content: true },
+          })
+          .then((rows) => rows.reverse());
+      }
+      const output = await this.graph.run(userId, message, history, stream);
       steps = output.steps;
       toolCalls = output.toolCalls;
       toolsUsed = output.toolsUsed;
@@ -164,21 +226,28 @@ export class AssistantService {
         };
       });
       this.logger.log(
-        JSON.stringify({ requestId: randomUUID(), steps, toolCalls, toolsUsed, outcome }),
+        JSON.stringify({
+          requestId,
+          steps,
+          toolCalls,
+          toolsUsed,
+          outcome,
+          ...(logExtra ? logExtra() : {}),
+        }),
       );
       return saved;
     } catch (error) {
       this.logger.log(
-        JSON.stringify({ requestId: randomUUID(), steps, toolCalls, toolsUsed, outcome }),
+        JSON.stringify({
+          requestId,
+          steps,
+          toolCalls,
+          toolsUsed,
+          outcome,
+          ...(logExtra ? logExtra() : {}),
+        }),
       );
       throw error;
-    } finally {
-      await this.redis.client.eval(
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-        1,
-        lockKey,
-        lockValue,
-      );
     }
   }
 

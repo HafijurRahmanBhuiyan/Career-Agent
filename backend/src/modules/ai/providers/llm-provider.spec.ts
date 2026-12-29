@@ -379,6 +379,83 @@ describe('JSON mode request shaping', () => {
   });
 });
 
+describe('streaming adapters', () => {
+  it('streams OpenAI-compatible deltas, [DONE], and final usage', async () => {
+    const captured = await captureStreamingProvider(
+      {
+        kind: AiProviderKind.OPENAI,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        jsonMode: true,
+      },
+      [
+        'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"world"},"finish_reason":"stop"}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}\n\n',
+        'data: [DONE]\n\n',
+      ],
+    );
+    expect(captured.requestBody).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+      response_format: { type: 'json_object' },
+    });
+    expect(captured.deltas).toEqual(['Hello ', 'world']);
+    expect(captured.result).toEqual({
+      text: 'Hello world',
+      inputTokens: 11,
+      outputTokens: 4,
+      finishReason: 'stop',
+    });
+  });
+
+  it('omits stream_options on Cerebras and skips json_object while streaming', async () => {
+    const captured = await captureStreamingProvider(
+      {
+        kind: AiProviderKind.CEREBRAS,
+        baseUrl: 'https://api.cerebras.ai/v1',
+        model: 'qwen-3.8-27b',
+        jsonMode: true,
+      },
+      ['data: {"choices":[{"delta":{"content":"Cerebras answer"}}]}\n\n', 'data: [DONE]\n\n'],
+    );
+    expect(captured.requestBody.stream).toBe(true);
+    expect(captured.requestBody).not.toHaveProperty('stream_options');
+    expect(captured.requestBody).not.toHaveProperty('response_format');
+    expect(captured.deltas).toEqual(['Cerebras answer']);
+    expect(captured.result.text).toBe('Cerebras answer');
+    expect(captured.result.inputTokens).toBeUndefined();
+  });
+
+  it('streams Gemini SSE frames with usageMetadata and finishReason', async () => {
+    const captured = await captureStreamingProvider(
+      {
+        kind: AiProviderKind.GOOGLE_GEMINI,
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        model: 'gemini-3.5-flash',
+        jsonMode: true,
+      },
+      [
+        'data: {"candidates":[{"content":{"parts":[{"text":"Hi "}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"parts":[{"text":"there"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3}}\n\n',
+      ],
+    );
+    expect(captured.url.pathname).toContain(':streamGenerateContent');
+    expect(captured.url.search).toBe('?alt=sse');
+    expect(captured.requestBody).toHaveProperty(
+      'generationConfig.responseMimeType',
+      'application/json',
+    );
+    expect(captured.deltas).toEqual(['Hi ', 'there']);
+    expect(captured.result).toEqual({
+      text: 'Hi there',
+      inputTokens: 5,
+      outputTokens: 3,
+      finishReason: 'STOP',
+    });
+  });
+});
+
 describe('LlmProviderFactory Groq reasoning effort', () => {
   it('adds low reasoning effort only for Groq GPT-OSS requests on the exact Groq host', async () => {
     const groq = await captureProviderBody({
@@ -500,6 +577,64 @@ async function captureProviderBody(input: {
   });
   if (!requestBody) throw new Error('Fake provider request was not captured');
   return requestBody;
+}
+
+async function captureStreamingProvider(
+  input: {
+    kind: AiProviderKind;
+    baseUrl: string;
+    model: string;
+    jsonMode?: boolean;
+  },
+  frames: string[],
+): Promise<{
+  url: URL;
+  requestBody: Record<string, unknown>;
+  deltas: string[];
+  result: Awaited<ReturnType<ReturnType<LlmProviderFactory['create']>['generate']>>;
+}> {
+  let url: URL | undefined;
+  let requestBody: Record<string, unknown> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
+      controller.close();
+    },
+  });
+  const fetch = jest.fn((target: string | URL, init?: RequestInit): Promise<Response> => {
+    url = new URL(typeof target === 'string' ? target : target.toString());
+    if (typeof init?.body !== 'string') throw new Error('Fake request body was not JSON text');
+    requestBody = JSON.parse(init.body) as Record<string, unknown>;
+    return Promise.resolve(
+      new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    );
+  });
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/db',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+    GOOGLE_CLIENT_ID: 'test-client',
+    ENCRYPTION_KEYS: JSON.stringify({ test: Buffer.alloc(32, 7).toString('base64') }),
+    ENCRYPTION_KEY_ID: 'test',
+  });
+  const network = new AiNetworkService(
+    { config } as AppConfigService,
+    () => Promise.resolve([{ address: '8.8.8.8', family: 4 }]),
+    fetch as never,
+  );
+  const provider = new LlmProviderFactory(network).create(
+    { id: 'stream-test-provider', ...input },
+    'test-key',
+  );
+  const deltas: string[] = [];
+  const result = await provider.generate({
+    ...callInput(),
+    model: input.model,
+    ...(input.jsonMode === undefined ? {} : { jsonMode: input.jsonMode }),
+    onDelta: (text) => deltas.push(text),
+  });
+  if (!url || !requestBody) throw new Error('Fake streaming request was not captured');
+  return { url, requestBody, deltas, result };
 }
 
 async function callLocalProvider(
